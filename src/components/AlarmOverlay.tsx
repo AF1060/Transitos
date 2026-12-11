@@ -43,15 +43,21 @@ export default function AlarmOverlay() {
   return (
     <AnimatePresence>
       {active && (
-        <motion.div initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-5 bg-primary p-6 text-center text-primary-foreground">
-          <BellRing className="h-10 w-10 animate-pulse" />
-          <div className="text-sm font-semibold uppercase tracking-widest">{active.label}</div>
-          <div className="font-mono text-6xl font-semibold tabular-nums sm:text-8xl">{fmtCountdown(active.entry-now)}</div>
-          <div className="text-sm opacity-80">Entrada às {fmtTime(active.entry,true)} · {active.detail}</div>
-          <div className="flex gap-3">
-            <Button variant="secondary" onClick={() => setMuted((m) => !m)}><VolumeX className="mr-2 h-4 w-4" />{muted?'Som ligado':'Silenciar'}</Button>
-            <Button variant="secondary" onClick={() => setDismissed((d) => new Set(d).add(active.key))}><X className="mr-2 h-4 w-4" />Dispensar</Button>
-          </div>
+        <motion.div
+          initial={{ y: -96, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -96, opacity: 0 }}
+          transition={{ type: 'spring', damping: 22, stiffness: 260 }}
+          className="fixed inset-x-0 top-0 z-50 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 bg-primary px-4 py-2 text-center text-primary-foreground shadow-lg"
+        >
+          <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-widest">
+            <BellRing className="h-4 w-4 animate-pulse" />
+            {active.label}
+          </span>
+          <span className="font-mono text-3xl font-semibold tabular-nums">{fmtCountdown(active.entry - now)}</span>
+          <span className="text-xs opacity-80">Entrada às {fmtTime(active.entry, true)} · {active.detail}</span>
+          <span className="flex gap-2">
+            <Button size="sm" variant="secondary" onClick={() => setMuted((m) => !m)}><VolumeX className="mr-1 h-4 w-4" />{muted ? 'Som ligado' : 'Silenciar'}</Button>
+            <Button size="sm" variant="secondary" onClick={() => setDismissed((d) => new Set(d).add(active.key))}><X className="mr-1 h-4 w-4" />Dispensar</Button>
+          </span>
         </motion.div>
       )}
     </AnimatePresence>
