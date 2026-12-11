@@ -108,13 +108,30 @@ async function fromAdsbFi(lat: number, lon: number, radiusKm: number) {
  * da Netlify, mas não assumimos que vá funcionar sem confirmar.
  */
 export async function fetchPlanes(lat: number, lon: number, radiusKm: number): Promise<{ planes: RawPlane[]; time: number; source: string; remaining?: number; resetAt?: number }> {
-  const f = await fromFlyItaly(lat, lon, radiusKm);
-  if (f) return f;
-  const a = await fromAdsbLol(lat, lon, radiusKm);
-  if ('ok' in a) return a.ok;
-  const b = await fromAdsbFi(lat, lon, radiusKm);
-  if (b) return b;
+  // Cada fonte é isolada em try/catch: um 403 (IP partilhado da Netlify), um timeout ou uma
+  // falha da BD na contabilidade NÃO podem matar a cadeia — a reserva seguinte tem de correr.
+  // O erro real de cada fonte fica no log da função (console.warn) para diagnóstico.
+  let budget: Budget | undefined;
+  try {
+    const f = await fromFlyItaly(lat, lon, radiusKm);
+    if (f) return f;
+  } catch (err) {
+    console.warn('FlyItalyADSB falhou:', err instanceof Error ? err.message : err);
+  }
+  try {
+    const a = await fromAdsbLol(lat, lon, radiusKm);
+    if ('ok' in a) return a.ok;
+    budget = a.skipped;
+  } catch (err) {
+    console.warn('adsb.lol falhou:', err instanceof Error ? err.message : err);
+  }
+  try {
+    const b = await fromAdsbFi(lat, lon, radiusKm);
+    if (b) return b;
+  } catch (err) {
+    console.warn('adsb.fi falhou:', err instanceof Error ? err.message : err);
+  }
   const e: any = new Error('Sem resposta de nenhuma fonte (FlyItalyADSB, adsb.lol e adsb.fi indisponíveis)');
-  e.budget = a.skipped;
+  e.budget = budget;
   throw e;
 }
