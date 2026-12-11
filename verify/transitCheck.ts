@@ -21,6 +21,7 @@
  *  S14  casos-limite: corpo no zenith (skyOffset), corpo abaixo do horizonte
  *  S15  P1+P2: geoide EGM96 (datum do observador) + refracção diferencial corpo/avião
  *  S16  P3+P4+P5: curva/arco, manobra, idade máxima da correção, confiança dos dados
+ *  S17  parseTar1090: unidades de `now` (segundos vs ms) e coerência de posTime
  */
 import * as Astronomy from 'astronomy-engine';
 import * as satellite from 'satellite.js';
@@ -32,6 +33,7 @@ import {
 } from '../src/lib/geo';
 import { geoidAt } from '../src/lib/geoid';
 import { predict, planeAt, planeOffset, errorModel, turnRate, FIX_AGE_MAX_S, Plane } from '../src/lib/aircraft';
+import { parseTar1090 } from '../netlify/functions/_aircraftParse';
 
 const HOME: LatLon = { lat: 38.7223, lon: -9.1393, alt: 100 }; // Lisboa (default da app)
 const AU_KM = 149597870.7;
@@ -541,11 +543,29 @@ function s16() {
   line(`  banda de incerteza: predict avalia sep ≤ r+errDeg por amostra (margem fixa de 2° removida) — Δ variável provada em (d)`);
 }
 
+// ───────────────────────────────────────────────────────────── S17
+function s17() {
+  line();
+  line('━━ S17 · parseTar1090: unidades de `now` (segundos vs milissegundos) ━━');
+  const ac = [{ hex: '495298', flight: 'TAP1337 ', lat: 38.55, lon: -9.32, alt_baro: 4200, gs: 149, track: 75, seen_pos: 6 }];
+  const NOW_S = 1797016189.095; // relógio real observado em produção (2026-12-11T19:09Z)
+  const sec = parseTar1090({ now: NOW_S, ac });
+  const ms = parseTar1090({ now: NOW_S * 1000, ac });
+  const okSec = Math.abs(sec.time - NOW_S) < 1;
+  const okMs = Math.abs(ms.time - NOW_S) < 1;
+  const okPos = Math.abs(sec.planes[0].posTime - (NOW_S - 6)) < 1; // posTime = now − seen_pos
+  const okGate = Math.abs(sec.planes[0].posTime * 1000 - (NOW_S * 1000 - 6000)) < 2000; // coeso em ms p/ o gate de idade
+  line(`  now em segundos (payload real FlyItaly) → time ${f4(sec.time, 3)} (esperado ${NOW_S}) → ${okSec ? 'OK' : 'REVER'}`);
+  line(`  now em milissegundos                    → time ${f4(ms.time, 3)} (esperado ${NOW_S}) → ${okMs ? 'OK' : 'REVER'}`);
+  line(`  posTime = now − seen_pos(6 s) = ${f4(sec.planes[0].posTime, 3)} → ${okPos ? 'OK' : 'REVER'} · coeso c/ o gate de idade → ${okGate ? 'OK' : 'REVER'}`);
+  line(`  (com o bug antigo now/1000: time = ${f4(NOW_S / 1000, 3)} → idade ~1,8e9 s → previsões todas suprimidas, sightings em 1970)`);
+}
+
 // ───────────────────────────────────────────────────────────── main
 function main() {
   line('Auditoria das fórmulas de trânsito de avião no disco solar/lunar');
   line(`observador: ${HOME.lat}°, ${HOME.lon}°, alt ${HOME.alt} m · ${new Date().toISOString()}`);
-  s1(); s2(); s3(); s4(); s5(); s6(); s7(); s8(); s9s10(); s11(); s12(); s13(); s14(); s15(); s16();
+  s1(); s2(); s3(); s4(); s5(); s6(); s7(); s8(); s9s10(); s11(); s12(); s13(); s14(); s15(); s16(); s17();
   line();
   line('FIM');
 }

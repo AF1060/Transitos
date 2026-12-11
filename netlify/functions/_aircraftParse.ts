@@ -15,7 +15,12 @@ export async function fetchTimeout(url: string, ms = 8000, headers?: Record<stri
 }
 
 export function parseTar1090(j: { now: number; ac?: Record<string, unknown>[] }): { planes: RawPlane[]; time: number } {
-  const nowS = j.now / 1000;
+  // `now` chega em SEGUNDOS na maioria dos feeds tar1090 (FlyItaly, adsb.lol, airplanes.live),
+  // mas há fontes que o devolvem em milissegundos — normaliza pela magnitude (≈1,8e9 s vs ≈1,8e12 ms).
+  // Em produção (2026-12-11) a FlyItaly devolveu segundos; o `now/1000` antigo punha o tempo
+  // ~1000× pequeno, o gate de idade do predict suprimia TODAS as previsões e as sightings
+  // ficavam datadas em 1970 — ver S17 no harness.
+  const nowS = j.now > 1e12 ? j.now / 1000 : j.now;
   const planes = (j.ac ?? [])
     .filter((a) => typeof a.lat === 'number' && typeof a.lon === 'number' && a.alt_baro !== 'ground' && typeof a.gs === 'number')
     .map((a) => ({
