@@ -77,15 +77,17 @@ export default function Visor({ predictions, now }: { predictions: PlanePredicti
     pts.map((q, i) => `${i ? 'L' : ''}${(q.x * k).toFixed(1)} ${(-q.y * k).toFixed(1)}`).join(' ');
 
   // Terminador da fase: arco do círculo pelo lado escuro + elipse do terminador.
-  // crescente (0-180°) = luz à direita; rx = r·|cos θ|; degenerações tratadas pelos
-  // flags de varrimento (lua nova = disco inteiro escuro cai naturalmente).
+  // crescente (0-180°) = luz à direita; rx = r·|cos θ|.
+  // Direções SVG (y para baixo): arco de cima→baixo sweep=0 passa pela esquerda;
+  // arco de baixo→cima sweep=0 passa pela DIREITA (sweep=1, esquerda) — daí o
+  // eSweep abaixo; lua nova cai naturalmente (rx = r fecha o disco inteiro).
   const phaseD = (() => {
     if (!moon || moon.illum >= 0.97) return '';
     const c = Math.cos(moon.angle * DEG);
     const rx = Math.abs(c) * r;
     const waxing = moon.angle < 180;
     const cSweep = waxing ? 0 : 1;
-    const eSweep = waxing ? (c > 0 ? 1 : 0) : (c > 0 ? 0 : 1);
+    const eSweep = waxing === (c > 0) ? 0 : 1;
     return `M 0 ${-r} A ${r} ${r} 0 0 ${cSweep} 0 ${r} A ${rx} ${r} 0 0 ${eSweep} 0 ${-r} Z`;
   })();
 
