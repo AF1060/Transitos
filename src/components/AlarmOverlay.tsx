@@ -5,6 +5,8 @@ import { BellRing, VolumeX, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useAircraft } from '../context/AircraftContext';
 import { alertChime, beep, notify, speak } from '../lib/alarm';
+import ObservationDialog from './ObservationDialog';
+import type { ObsPrefill } from './ObservationDialog';
 import { fmtCountdown, fmtTime, fmtNum } from '../lib/format';
 interface AlarmEvent { key: string; label: string; entry: number; lead: number; detail: string }
 function useWakeLock(active: boolean) {
@@ -19,9 +21,11 @@ function useWakeLock(active: boolean) {
   }, [active]);
 }
 export default function AlarmOverlay() {
-  const { planned, settings } = useApp();
+  const { planned, settings, target } = useApp();
   const { predictions } = useAircraft();
   const [now, setNow] = useState(Date.now());
+  const [obsOpen, setObsOpen] = useState(false);
+  const [obsPrefill, setObsPrefill] = useState<ObsPrefill | null>(null);
   const fired = useRef(new Set<string>());
   const beeped = useRef(new Set<string>());
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
@@ -41,6 +45,7 @@ export default function AlarmOverlay() {
     if (active && !muted) { const s=Math.ceil((active.entry-now)/1000); const k=`${active.key}-${s}`; if(s>=0&&s<=10&&!beeped.current.has(k)) { beeped.current.add(k); beep(s===0?1320:880,s===0?0.6:0.12); } }
   }, [now, events, active, muted, settings.voiceAlerts]);
   return (
+    <>
     <AnimatePresence>
       {active && (
         <motion.div
@@ -57,9 +62,17 @@ export default function AlarmOverlay() {
           <span className="flex gap-2">
             <Button size="sm" variant="secondary" onClick={() => setMuted((m) => !m)}><VolumeX className="mr-1 h-4 w-4" />{muted ? 'Som ligado' : 'Silenciar'}</Button>
             <Button size="sm" variant="secondary" onClick={() => setDismissed((d) => new Set(d).add(active.key))}><X className="mr-1 h-4 w-4" />Dispensar</Button>
+            {active.key.startsWith('air-') && (
+              <Button size="sm" variant="secondary" onClick={() => {
+                const p = predictions.find((x) => x.entry !== null && `air-${x.plane.icao24}-${Math.round(x.entry / 60_000)}` === active.key);
+                if (p) { setObsPrefill({ icao24: p.plane.icao24, callsign: p.plane.callsign, target, entry: p.entry ?? p.closest, altM: p.plane.altM }); setObsOpen(true); }
+              }}>Registar</Button>
+            )}
           </span>
         </motion.div>
       )}
     </AnimatePresence>
+    <ObservationDialog open={obsOpen} onOpenChange={setObsOpen} prefill={obsPrefill} />
+    </>
   );
 }

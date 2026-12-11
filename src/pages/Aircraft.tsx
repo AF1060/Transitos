@@ -12,6 +12,11 @@ import { bodyTopo, fieldOfView } from '../lib/astro';
 import { fmtCoord, fmtIn, fmtNum, fmtTime, mapsUrl } from '../lib/format';
 import DiscDiagram from '../components/DiscDiagram';
 import Visor from '../components/Visor';
+import ObservationDialog, { type ObsPrefill } from '../components/ObservationDialog';
+import {
+  clearObservations, downloadCsv, loadObservations, observationsCsv,
+  OBS_EVENT, removeObservation, type Observation,
+} from '../lib/observations';
 
 export default function Aircraft() {
   const { settings, target } = useApp();
@@ -20,6 +25,15 @@ export default function Aircraft() {
   const [open, setOpen] = useState<PlanePrediction | null>(null);
   const [view, setView] = useState<'visor' | 'radar'>('visor');
   const [now, setNow] = useState(Date.now());
+  const [obsCount, setObsCount] = useState(0);
+  const [obsListOpen, setObsListOpen] = useState(false);
+  const [obsList, setObsList] = useState<Observation[]>([]);
+  useEffect(() => {
+    const sync = () => setObsCount(loadObservations().length);
+    sync();
+    window.addEventListener(OBS_EVENT, sync);
+    return () => window.removeEventListener(OBS_EVENT, sync);
+  }, []);
   useEffect(() => { setWatching(true); }, [setWatching]);
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, []);
   return (
@@ -32,7 +46,12 @@ export default function Aircraft() {
             {source ? ` · fonte: ${source}` : ''}{remaining !== null ? ` · saldo adsb.lol: ${fmtNum(remaining, 0)}` : ''}
           </p>
         </div>
-        <Button variant="outline" onClick={() => setWatching(!watching)}>{watching ? <><Pause className="mr-2 h-4 w-4" />Pausar vigia</> : <><Play className="mr-2 h-4 w-4" />Vigiar</>}</Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={() => { setObsList(loadObservations()); setObsListOpen(true); }}>
+            Observações ({obsCount})
+          </Button>
+          <Button variant="outline" onClick={() => setWatching(!watching)}>{watching ? <><Pause className="mr-2 h-4 w-4" />Pausar vigia</> : <><Play className="mr-2 h-4 w-4" />Vigiar</>}</Button>
+        </div>
       </div>
       <p className="text-[11px] text-muted-foreground">
         Dados: <a className="underline" href="https://flyitalyadsb.com" target="_blank" rel="noreferrer">flyitalyadsb.com</a>, licença{' '}
@@ -86,6 +105,45 @@ export default function Aircraft() {
           ))}
         </div>
       </div>
+      <Dialog open={obsListOpen} onOpenChange={setObsListOpen}>
+        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
+          <DialogHeader><DialogTitle>As minhas observações</DialogTitle></DialogHeader>
+          <p className="text-xs text-muted-foreground">
+            Guardadas só neste dispositivo — não saem do telemóvel e não usam a base de dados.
+          </p>
+          {obsList.length === 0 && (
+            <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+              Ainda não registaste nenhuma observação. Usa “Registar observação” no alarme ou no detalhe do voo.
+            </div>
+          )}
+          <div className="space-y-2">
+            {obsList.map((o) => (
+              <div key={o.id} className="rounded-lg border border-border bg-card p-2 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold">{o.callsign || o.icao24}</span>
+                  <span className="text-xs text-muted-foreground">{o.target} · {fmtTime(o.entry, true)}</span>
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {fmtNum(o.altM, 0)} m · {o.seen ? 'visto ✓' : 'não visto'} · reg. {new Date(o.observedAt).toLocaleString('pt-PT')}
+                  {o.notes ? ` · ${o.notes}` : ''}
+                </div>
+                <div className="mt-1 flex justify-end">
+                  <Button size="sm" variant="ghost" onClick={() => setObsList(removeObservation(o.id))}>Remover</Button>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap justify-between gap-2">
+            <Button variant="outline" disabled={!obsList.length} onClick={() => {
+              if (window.confirm('Limpar todas as observações deste dispositivo?')) setObsList(clearObservations());
+            }}>Limpar tudo</Button>
+            <div className="flex gap-2">
+              <Button variant="outline" disabled={!obsList.length} onClick={() => downloadCsv('observacoes-transitos.csv', observationsCsv(obsList))}>Exportar CSV</Button>
+              <Button onClick={() => setObsListOpen(false)}>Fechar</Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
       <PlaneDetail p={open} onClose={() => setOpen(null)} />
     </div>
   );
@@ -119,7 +177,10 @@ function PlaneDetail({ p, onClose }: { p: PlanePrediction | null; onClose: () =>
   const { home, target, settings } = useApp();
   const frame = fieldOfView(settings.focalLengthMm, settings.sensor);
   const track = useMemo(() => (p ? planeTrack(p.plane, home, target, p.closest, Math.max(frame.w, frame.h)) : []), [p, home, target, frame.w, frame.h]);
+  const [obsOpen, setObsOpen] = useState(false);
+  const [obsPrefill, setObsPrefill] = useState<ObsPrefill | null>(null);
   return (
+    <>
     <Dialog open={!!p} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[92vh] max-w-2xl overflow-y-auto">
         {p && (<>
@@ -129,6 +190,12 @@ function PlaneDetail({ p, onClose }: { p: PlanePrediction | null; onClose: () =>
             <Kv k="Margem de erro" v={`± ${fmtNum(p.errS, 0)} s · ± ${fmtNum(p.errDeg, 2)}° · dados ${p.trust}${p.plane.maneuvering ? ' ⚠ manobra' : ''}`} />
             <Kv k="Distância · altitude" v={`${fmtNum(p.rangeKm, 1)} km · ${fmtNum(p.plane.altM, 0)} m`} />
             <Kv k="Velocidade · rumo" v={`${fmtNum(p.plane.velocity * 3.6, 0)} km/h · ${fmtNum(p.plane.track, 0)}°`} />
+          </div>
+          <div className="flex justify-end">
+            <Button size="sm" variant="outline" onClick={() => {
+              setObsPrefill({ icao24: p.plane.icao24, callsign: p.plane.callsign, target, entry: p.entry ?? p.closest, altM: p.plane.altM });
+              setObsOpen(true);
+            }}>Registar observação</Button>
           </div>
           <DiscDiagram target={target} radiusDeg={p.radiusDeg} marginDeg={settings.marginDegrees} frame={frame} track={track} entry={p.entry} errDeg={p.errDeg} />
           <div className="space-y-2">
@@ -145,6 +212,8 @@ function PlaneDetail({ p, onClose }: { p: PlanePrediction | null; onClose: () =>
         </>)}
       </DialogContent>
     </Dialog>
+    <ObservationDialog open={obsOpen} onOpenChange={setObsOpen} prefill={obsPrefill} />
+    </>
   );
 }
 const Kv = ({ k, v }: { k: string; v: string }) => (
