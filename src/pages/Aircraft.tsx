@@ -11,12 +11,14 @@ import { Navigation } from 'lucide-react';
 import { bodyTopo, fieldOfView } from '../lib/astro';
 import { fmtCoord, fmtIn, fmtNum, fmtTime, mapsUrl } from '../lib/format';
 import DiscDiagram from '../components/DiscDiagram';
+import Visor from '../components/Visor';
 
 export default function Aircraft() {
   const { settings, target } = useApp();
   const discName = target === 'Sol' ? 'ao disco solar' : 'ao disco lunar';
   const { watching, setWatching, predictions, lastUpdate, error, source, planes, paused, remaining, resetAt, outOfBudget } = useAircraft();
   const [open, setOpen] = useState<PlanePrediction | null>(null);
+  const [view, setView] = useState<'visor' | 'radar'>('visor');
   const [now, setNow] = useState(Date.now());
   useEffect(() => { setWatching(true); }, [setWatching]);
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, []);
@@ -56,7 +58,16 @@ export default function Aircraft() {
       )}
       <div className="grid gap-5 lg:grid-cols-3">
         <div className="rounded-xl border border-border bg-card p-3 lg:col-span-2">
-          <RadarView predictions={predictions} />
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="flex gap-1">
+              <Button size="sm" variant={view === 'visor' ? 'default' : 'outline'} onClick={() => setView('visor')}>Visor</Button>
+              <Button size="sm" variant={view === 'radar' ? 'default' : 'outline'} onClick={() => setView('radar')}>Radar</Button>
+            </div>
+            <span className="text-xs text-muted-foreground">
+              {view === 'visor' ? 'olhando para o disco · traços de ±90 s' : `${RADAR_KM} km à volta`}
+            </span>
+          </div>
+          {view === 'visor' ? <Visor predictions={predictions} now={now} /> : <RadarView predictions={predictions} />}
         </div>
         <div className="space-y-3">
           <div className="text-sm font-medium">Vão passar frente {discName} (próx. 10 min, visto daqui ou de um local até {settings.maxTravelKm} km)</div>
