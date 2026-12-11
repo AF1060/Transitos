@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { BarChart3, Loader2, Navigation, Sun, Moon } from 'lucide-react';
-import { getSightingStats, GetSightingStatsOutputType } from '../lib/apiClient';
+import { toast } from 'sonner';
+import { getSightingStats, GetSightingStatsOutputType, type SightingStatsRow } from '../lib/apiClient';
+import { downloadLocalRows, exportLocalRows, importLocalRows, loadLocalRows, LOCALROWS_EVENT } from '../lib/localRows';
 import { Button } from '../components/ui/button';
 import { DatePicker } from '../components/ui/date-picker';
 import { cn } from '../lib/utils';
@@ -40,12 +42,60 @@ export default function Routes() {
     return () => { alive = false; clearInterval(id); };
   }, []);
 
-  const analysis = useMemo(() => (data ? analyse(data.rows, day, home, body, minEl, mode) : null), [data, day, home, body, minEl, mode]);
+  const [source, setSource] = useState<'servidor' | 'local' | 'ambos'>('ambos');
+  const [localRows, setLocalRows] = useState<SightingStatsRow[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const sync = () => void loadLocalRows().then((r) => { if (alive) setLocalRows(r); });
+    sync();
+    window.addEventListener(LOCALROWS_EVENT, sync);
+    return () => { alive = false; window.removeEventListener(LOCALROWS_EVENT, sync); };
+  }, []);
+
+  const fileRef = useRef<HTMLInputElement>(null);
+  const localFirst = useMemo(
+    () => (localRows.length ? localRows.reduce((m, r) => (r.day < m ? r.day : m), localRows[0].day) : null),
+    [localRows],
+  );
+  const doExport = async () => {
+    try { downloadLocalRows(await exportLocalRows()); toast.success('Estatísticas exportadas'); }
+    catch { toast.error('Não foi possível exportar'); }
+  };
+  const doImport = async (e: ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const res = await importLocalRows(await f.text());
+      toast.success(`Importados ${res.imported} registos · total ${res.total}`);
+    } catch {
+      toast.error('Ficheiro inválido');
+    }
+  };
+
+  // Linhas efetivas conforme a fonte escolhida. Em "Ambos" junta servidor+local sem
+  // duplicados: o cliente envia ao servidor a MESMA amostra que espelha localmente.
+  const rows = useMemo(() => {
+    const server = data?.rows ?? [];
+    if (source === 'servidor') return server;
+    if (source === 'local') return localRows;
+    const seen = new Set<string>();
+    const out: SightingStatsRow[] = [];
+    for (const r of [...server, ...localRows]) {
+      const k = `${r.callsign}|${r.day}|${r.minuteOfDay}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(r);
+    }
+    return out;
+  }, [data, localRows, source]);
+
+  const analysis = useMemo(() => (rows.length ? analyse(rows, day, home, body, minEl, mode) : null), [rows, day, home, body, minEl, mode]);
   const zone = useMemo(() => (analysis ? bestZone(analysis, home, reach, body) : null), [analysis, home, reach, body]);
 
   // Calendário dos próximos 30 dias, calculado aos poucos para não bloquear a página.
   useEffect(() => {
-    if (!data) return;
+    if (!rows.length) return;
     let stop = false;
     setCal([]);
     (async () => {
@@ -53,26 +103,26 @@ export default function Routes() {
       const out: DayScore[] = [];
       for (let i = 0; i < 30 && !stop; i++) {
         await new Promise((r) => setTimeout(r, 0));
-        out.push(scoreDay(data.rows, new Date(t0 + i * DAY_MS + 12 * 3600_000), home, minEl, mode, reach));
+        out.push(scoreDay(rows, new Date(t0 + i * DAY_MS + 12 * 3600_000), home, minEl, mode, reach));
         if (!stop) setCal([...out]);
       }
     })();
     return () => { stop = true; };
-  }, [data, home, minEl, mode, reach]);
+  }, [rows, home, minEl, mode, reach]);
 
   // Horas com mais cruzamentos (toda a área alcançável) no dia escolhido, para o Sol e para a Lua.
   const profiles = useMemo(() => {
-    if (!data) return null;
+    if (!rows.length) return null;
     return {
-      Sol: hourProfile(analyse(data.rows, day, home, 'Sol', minEl, mode), home, reach),
-      Lua: hourProfile(analyse(data.rows, day, home, 'Lua', minEl, mode), home, reach),
+      Sol: hourProfile(analyse(rows, day, home, 'Sol', minEl, mode), home, reach),
+      Lua: hourProfile(analyse(rows, day, home, 'Lua', minEl, mode), home, reach),
     } as Record<Target, HourProfile>;
-  }, [data, day, home, minEl, mode, reach]);
+  }, [rows, day, home, minEl, mode, reach]);
 
   // Grelha dia da semana × hora para o alvo escolhido (próximos 7 dias).
   const [week, setWeek] = useState<{ start: number; weekday: number; prob: number[]; expected: number[] }[]>([]);
   useEffect(() => {
-    if (!data) return;
+    if (!rows.length) return;
     let stop = false;
     setWeek([]);
     (async () => {
@@ -80,14 +130,14 @@ export default function Routes() {
       const out: typeof week = [];
       for (let i = 0; i < 7 && !stop; i++) {
         await new Promise((r) => setTimeout(r, 0));
-        const a = analyse(data.rows, new Date(t0 + i * DAY_MS + 12 * 3600_000), home, body, minEl, mode);
+        const a = analyse(rows, new Date(t0 + i * DAY_MS + 12 * 3600_000), home, body, minEl, mode);
         const h = hourProfile(a, home, reach);
         out.push({ start: a.start, weekday: a.weekday, prob: h.prob, expected: h.expected });
         if (!stop) setWeek([...out]);
       }
     })();
     return () => { stop = true; };
-  }, [data, home, body, minEl, mode, reach]);
+  }, [rows, home, body, minEl, mode, reach]);
 
   const weekMax = Math.max(0.01, ...week.flatMap((d) => d.expected));
   const key = body === 'Sol' ? 'sol' : 'lua';
@@ -118,14 +168,36 @@ export default function Routes() {
         </div>
       </div>
 
-      {data && (
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-muted-foreground">Fonte dos dados:</span>
+        <div className="flex rounded-full border border-border p-0.5">
+          {([['servidor', 'Servidor'], ['local', 'Local'], ['ambos', 'Ambos']] as const).map(([k, l]) => (
+            <button key={k} onClick={() => setSource(k)} className={cn('rounded-full px-3 py-1', source === k ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}>{l}</button>
+          ))}
+        </div>
+        <span className="ml-auto flex gap-2">
+          <Button size="sm" variant="outline" onClick={doExport}>Exportar JSON</Button>
+          <Button size="sm" variant="outline" onClick={() => fileRef.current?.click()}>Importar JSON</Button>
+        </span>
+        <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={doImport} />
+      </div>
+
+      {(data || localRows.length > 0) && (
         <div className="rounded-lg bg-muted p-3 text-xs text-muted-foreground">
-          {data.totalSightings} observações em {data.daysObserved} dia(s){data.firstDay ? ` desde ${data.firstDay}` : ''}.
+          {source === 'servidor' && data && (
+            <>{data.totalSightings} observações do servidor em {data.daysObserved} dia(s){data.firstDay ? ` desde ${data.firstDay}` : ''}.</>
+          )}
+          {source === 'local' && (
+            <>{localRows.length} observações locais neste dispositivo{localFirst ? ` desde ${localFirst}` : ''}.</>
+          )}
+          {source === 'ambos' && (
+            <>{rows.length} observações no total · {data ? data.totalSightings : 0} do servidor + {localRows.length} locais (sem duplicados).</>
+          )}
           {mode === 'semanal' ? ' Modo semanal: só contam os voos vistos no mesmo dia da semana da data escolhida.' : ' Modo "qualquer dia": contam todos os voos vistos, em qualquer dia.'}
-          {' '}Os dados só são recolhidos enquanto o separador Aviões está aberto; quantas mais semanas e horas diferentes, mais fiável.
-          {data.daysObserved < 14 && ' Ainda há poucos dias de dados: as probabilidades são indicativas.'}
-          {data.truncated && ' Atenção: só foram usadas as 10 000 observações mais recentes.'}
-          {lastLoad && ` · atualizado há ${Math.max(0, Math.round((now2 - lastLoad) / 1000))} s (atualiza-se sozinho a cada minuto)`}
+          {' '}O coletor do servidor corre sempre; as linhas locais só acumulam enquanto o separador Aviões está aberto neste dispositivo — quantas mais semanas e horas diferentes, mais fiável.
+          {source !== 'local' && data && data.daysObserved < 14 && ' Ainda há poucos dias de dados: as probabilidades são indicativas.'}
+          {source !== 'local' && data?.truncated && ' Atenção: só foram usadas as 10 000 observações mais recentes.'}
+          {source !== 'local' && data && lastLoad && ` · atualizado há ${Math.max(0, Math.round((now2 - lastLoad) / 1000))} s (atualiza-se sozinho a cada minuto)`}
         </div>
       )}
 
