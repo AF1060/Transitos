@@ -1,5 +1,5 @@
 import { bodyTopo, Target } from './astro';
-import { DEG, destination, haversineKm, bearingDeg, LatLon } from './geo';
+import { DEG, destination, haversineKm, bearingDeg, LatLon, obsHeightKm } from './geo';
 import { lisbonParts } from './sightings';
 export interface SRow { callsign: string; airline: string; weekday: number; minuteOfDay: number; day: string; latitude: number; longitude: number; altitudeM: number; track: number; speed: number; }
 export type Mode = 'semanal' | 'diario';
@@ -42,7 +42,7 @@ export function analyse(rows: SRow[], date: Date, home: LatLon, body: Target, mi
       if (!b) { b = bodyTopo(body, new Date(start + kT * 3 * 60_000), home); topo.set(kT, b); }
       if (b.el < minEl) continue;
       const back = (b.az + 180) % 360;
-      const hAbove = r.altitudeM - (home.alt ?? 0); // altura do avião ACIMA do observador
+      const hAbove = r.altitudeM - obsHeightKm(home) * 1000; // altura do avião ACIMA do observador (elipsoide)
       if (hAbove <= 0) continue;
       const d = hAbove / 1000 / Math.tan(b.el * DEG);
       if (d > 300) continue;

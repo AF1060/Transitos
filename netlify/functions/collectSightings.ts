@@ -1,27 +1,31 @@
-import type { Config, Context } from '@netlify/functions';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import type { Context } from '@netlify/functions';
 import { collectOnce } from './_collector';
 
-// Recolha em segundo plano das observações de aviões para as estatísticas da página Rotas.
+// Recolha das observações para as estatísticas da página Rotas — DESPERTADA POR UM SCHEDULER
+// EXTERNO (cron-job.org ou GitHub Actions) em vez do agendador da Netlify.
 //
-// DIFERENÇA IMPORTANTE em relação à versão Zite: lá, esta função corria 2x por invocação (com uma
-// pausa de 30 s a meio) para aproximar uma cadência de 2x/min, dentro do limite de agendamento do
-// Zite. Na Netlify isso NÃO é seguro: as Scheduled Functions têm um limite rígido de execução de
-// 30 segundos — uma função que inclua essa pausa seria sempre interrompida a meio. Por isso aqui
-// corre-se UMA só recolha por invocação, ao minuto (o cron já dispara a cada 60 s, que é o mínimo
-// suportado). Perde-se a precisão de ~30 s da versão Zite, mas ganha-se fiabilidade: nunca corta a
-// meio de uma recolha.
+// Porquê: o cron nativo da Netlify corria 1×/minuto 24/7 e, com a Netlify Database acordada
+// continuamente, rebentava os 300 créditos/mês do plano Free. Com o schedule próprio removido,
+// a Netlify só paga quando é chamada de fora, a cadência escolhe-se no scheduler (README,
+// secção "Recolha externa") e as invocações sem nada a recolher são baratas — o próprio
+// collectOnce devolve `skipped` (Sol e Lua abaixo da elevação mínima, sem fontes, etc.).
 //
-// Só recolhe quando o Sol ou a Lua estão acima da elevação mínima (ver _collector.ts), e pára
-// sozinha a 1 Dez 2026 — tal como a versão Zite. Para continuar depois dessa data, remove o bloco
-// "if (Date.now() > END_AT)" abaixo.
-const END_AT = Date.parse('2026-12-01T23:59:00Z');
+// Autenticação: o chamador envia o segredo CRON_TOKEN em `X-Cron-Token` (ou `?token=`).
+// Sem token, ou sem CRON_TOKEN configurado, responde 401 sem tocar na BD — um endpoint
+// aberto seria um convite a gastar créditos.
+function authorized(req: Request): boolean {
+  const sent = req.headers.get('x-cron-token') ?? new URL(req.url).searchParams.get('token') ?? '';
+  const expected = process.env.CRON_TOKEN;
+  if (!expected || !sent) return false;
+  // Compara por hash de ambos os lados para nunca depender do comprimento em claro.
+  const a = createHash('sha256').update(sent).digest();
+  const b = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(a, b);
+}
 
-export default async (_req: Request, _context: Context) => {
-  if (Date.now() > END_AT) return Response.json({ skipped: 'Período de recolha terminado (2026-12-01)' });
+export default async (req: Request, _context: Context) => {
+  if (!authorized(req)) return Response.json({ error: 'unauthorized' }, { status: 401 });
   const results = await collectOnce();
   return Response.json({ results });
-};
-
-export const config: Config = {
-  schedule: '* * * * *', // todos os minutos — o mínimo suportado pela Netlify
 };
