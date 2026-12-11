@@ -1,3 +1,5 @@
+import { geoidAt } from './_geoid';
+
 export const DEG = Math.PI / 180;
 const A = 6378.137;
 const F = 1 / 298.257223563;
@@ -32,8 +34,15 @@ export function geodeticToEcef(lat: number, lon: number, hKm = 0): Vec {
   return [(N + hKm) * Math.cos(p) * Math.cos(l), (N + hKm) * Math.cos(p) * Math.sin(l), (N * (1 - E2) + hKm) * Math.sin(p)];
 }
 
-/** Posição ECEF (km) do observador, já com a sua altitude. */
-export const obsEcef = (o: LatLon): Vec => geodeticToEcef(o.lat, o.lon, (o.alt ?? 0) / 1000);
+/**
+ * Altitude do ponto de observação ACIMA DO ELIPSOIDE, em km: `alt` é acima do nível
+ * do mar, por isso soma-se a ondulação do geoide EGM96 (≈ +53 m em Lisboa). Sem esta
+ * ponte o observador fica ~50 m baixo e todos os aviões parecem ~50 m/range altos.
+ */
+export const obsHeightKm = (o: LatLon): number => ((o.alt ?? 0) + geoidAt(o.lat, o.lon)) / 1000;
+
+/** Posição ECEF (km) do observador, já com a sua altitude (nível do mar → elipsoide via geoide). */
+export const obsEcef = (o: LatLon): Vec => geodeticToEcef(o.lat, o.lon, obsHeightKm(o));
 
 export function ecefToGeodetic(v: Vec): LatLon & { h: number } {
   const [x, y, z] = v;

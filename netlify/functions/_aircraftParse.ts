@@ -1,6 +1,7 @@
 // Lógica de parsing partilhada para respostas no formato tar1090 (adsb.lol, adsb.fi,
 // flyitalyadsb, airplanes.live, ...). Idêntica à versão Zite — nada aqui dependia da
 // plataforma, por isso porta sem alterações.
+import { geoidAt } from './_geoid';
 
 export interface RawPlane {
   icao24: string; callsign: string; country: string; posTime: number;
@@ -23,7 +24,10 @@ export function parseTar1090(j: { now: number; ac?: Record<string, unknown>[] })
       country: String(a.t ?? ''),
       posTime: nowS - Number(a.seen_pos ?? 0),
       lat: Number(a.lat), lon: Number(a.lon),
-      altM: Number(a.alt_geom ?? a.alt_baro ?? 0) * 0.3048,
+      // alt_geom = altura GNSS acima do elipsoide (usar tal qual); alt_baro ≈ nível do
+      // mar → somar a ondulação do geoide EGM96 para ficar no mesmo datum do observador.
+      altM: Number(a.alt_geom ?? a.alt_baro ?? 0) * 0.3048 +
+        (a.alt_geom == null && a.alt_baro != null ? geoidAt(Number(a.lat), Number(a.lon)) : 0),
       velocity: Number(a.gs) * 0.514444,
       track: Number(a.track ?? a.true_heading ?? 0),
       vrate: (Number(a.geom_rate ?? a.baro_rate ?? 0) * 0.3048) / 60,

@@ -1,27 +1,83 @@
-import { bodyTopo, bodyEcefKm, Target } from './astro';
-import { LatLon, destination, geodeticToEcef, obsEcef, ecefToGeodetic, enuVec, skyOffset, len, haversineKm, bearingDeg, rayEarth, norm, sub } from './geo';
+import { bodyTopo, bodyEcefKm, Target, bodyLiftDeg, planeLiftDeg, liftEnu } from './astro';
+import { DEG, LatLon, destination, geodeticToEcef, obsEcef, obsHeightKm, ecefToGeodetic, enuVec, azElFromEnu, skyOffset, len, haversineKm, bearingDeg, rayEarth, norm, sub } from './geo';
 import type { SkyPoint } from './iss';
 import { offsetBand, OffsetBand, OFFSET_FRAC } from './offset';
 
 export interface Plane {
   icao24: string; callsign: string; country: string; posTime: number;
   lat: number; lon: number; altM: number; velocity: number; track: number; vrate: number;
+  /** Rotação constante detetada (deg/s, + = horário); 0/omitido = reto. Ver turnRate(). */
+  turn?: number;
+  /** Manobra recente (rumo mudou >4° ou vr >3 m/s entre relatórios) → incerteza a crescer. */
+  maneuvering?: boolean;
 }
 export interface PlanePrediction {
   plane: Plane; closest: number; minSep: number; entry: number | null; marginEntry: number | null;
   inDiscS: number; errDeg: number; errS: number; rangeKm: number;
-  confidence: 'alta' | 'média' | 'baixa'; radiusDeg: number; alternatives: AltSite[];
+  /** Geometria: cruza o disco / possível com a incerteza / não passa. */
+  confidence: 'alta' | 'média' | 'baixa';
+  /** Qualidade da CORREÇÃO: idade posTime (<6 s alta, <15 s média, senão baixa). */
+  trust: 'alta' | 'média' | 'baixa';
+  radiusDeg: number; alternatives: AltSite[];
+}
+
+/** Correções mais velhas que isto não servem para prever (plane-transit descarta >30 s). */
+export const FIX_AGE_MAX_S = 60;
+
+// Janela e critérios do modelo de curva (portado de Deliaz/plane-transit, engine.js):
+// um avião em curva constante voa um arco durante holdS s e segue reto a partir do
+// rumo que tiver nessa altura — nada diz quanto dura a curva, daí a marcação ↻.
+const TURN = { windowS: 12, minSpanS: 4, minRate: 0.3, minDeg: 2, maxRate: 4, holdS: 12 };
+export const wrapDeg = (d: number) => ((d + 540) % 360) - 180;
+
+/**
+ * Graus/segundo que o avião está a virar (+ = horário), ou 0 quando os relatórios não
+ * concordam numa curva: menos de três, um passo ao contrário, um passo que mal virou
+ * (a curva acabou) ou uma oscilação pequena demais para além do ruído do ADS-B.
+ * 0 é de longe o caso comum — e com 0, planeAt é a reta de sempre.
+ */
+export function turnRate(fixes: { t: number; track: number }[]): number {
+  const n = fixes.length;
+  if (n < 3) return 0;
+  const span = (fixes[n - 1].t - fixes[0].t) / 1000;
+  if (span < TURN.minSpanS) return 0;
+  let total = 0, sign = 0;
+  for (let i = 1; i < n; i++) {
+    const d = wrapDeg(fixes[i].track - fixes[i - 1].track);
+    const dt = (fixes[i].t - fixes[i - 1].t) / 1000;
+    if (Math.abs(d) < (TURN.minRate * dt) / 2 || (sign && Math.sign(d) !== sign)) return 0;
+    sign = Math.sign(d);
+    total += d;
+  }
+  const rate = total / span;
+  if (Math.abs(rate) < TURN.minRate || Math.abs(total) < TURN.minDeg) return 0;
+  return Math.max(-TURN.maxRate, Math.min(TURN.maxRate, rate));
 }
 export interface AltSite { t: number; lat: number; lon: number; distKm: number; brg: number; band: OffsetBand | null }
 
 export function centerSites(p: Plane, home: LatLon, target: Target, now: number, horizonS: number, maxKm: number): AltSite[] {
   const out: AltSite[] = [];
+  const hKm = obsHeightKm(home); // chão à altitude do observador (elipsoide, via geoide EGM96)
   for (let t = now; t <= now + horizonS * 1000; t += 1000) {
     const pos = planeAt(p, t);
     if (pos.altKm < 0.05) continue;
     const pe = geodeticToEcef(pos.lat, pos.lon, pos.altKm);
-    const G = rayEarth(pe, norm(sub(pe, bodyEcefKm(target, new Date(t)))), (home.alt ?? 0) / 1000); // chão à altitude do observador
-    if (!G) continue;
+    const d0 = norm(sub(pe, bodyEcefKm(target, new Date(t))));
+    const G0 = rayEarth(pe, d0, hKm);
+    if (!G0) continue;
+    // Local APARENTE: o corpo é levantado pela refracção total, o avião só pela fracção
+    // abaixo dele — inclinar o raio por Δ = R·(1−share) move o ponto curto caminho na
+    // direção do avião, até o avião aparecer no centro do disco (Δ avaliado na linha
+    // de vista local; segundo ordem ≪ 1 m).
+    const g0 = ecefToGeodetic(G0);
+    const elL = azElFromEnu(enuVec({ lat: g0.lat, lon: g0.lon }, G0, pe)).el;
+    const delta = (bodyLiftDeg(elL) - planeLiftDeg(elL, (pos.altKm - hKm) * 1000)) * DEG;
+    let G = G0;
+    if (delta > 1e-9) {
+      const up = norm(geodeticToEcef(g0.lat, g0.lon, 0));
+      const d = norm([d0[0] - delta * up[0], d0[1] - delta * up[1], d0[2] - delta * up[2]]);
+      G = rayEarth(pe, d, hKm) ?? G0;
+    }
     const g = ecefToGeodetic(G);
     const d = haversineKm(home, g);
     if (d <= maxKm) out.push({ t, lat: g.lat, lon: g.lon, distKm: d, brg: bearingDeg(home, g), band: null });
@@ -38,31 +94,69 @@ function pickAlternatives(sites: AltSite[], n = 4): AltSite[] {
 }
 function withBand(p: Plane, home: LatLon, target: Target, sites: AltSite[], frac: number): AltSite[] {
   const up = norm(geodeticToEcef(home.lat, home.lon, 0));
+  const hKm = obsHeightKm(home);
   return sites.map((a) => {
     const p0 = planeAt(p, a.t), p1 = planeAt(p, a.t + 1000);
     const e0 = geodeticToEcef(p0.lat, p0.lon, p0.altKm), e1 = geodeticToEcef(p1.lat, p1.lon, p1.altKm);
     const date = new Date(a.t);
-    const band = offsetBand(e0, sub(e1, e0), bodyEcefKm(target, date), bodyTopo(target, date, home).radiusDeg, up, frac, (home.alt ?? 0) / 1000);
+    const b = bodyTopo(target, date, home);
+    // Δ diferencial de refracção (corpo total − avião share), avaliado na linha de vista
+    // local, inclina as raias da banda: "abaixo/centro/acima" passam a corresponder ao
+    // que se VÊ, não à geometria crua.
+    const be = bodyEcefKm(target, date);
+    const G0 = rayEarth(e0, norm(sub(e0, be)), hKm);
+    let delta = 0;
+    if (G0) {
+      const g0 = ecefToGeodetic(G0);
+      const elL = azElFromEnu(enuVec({ lat: g0.lat, lon: g0.lon }, G0, e0)).el;
+      delta = (bodyLiftDeg(elL) - planeLiftDeg(elL, (p0.altKm - hKm) * 1000)) * DEG;
+    }
+    const band = offsetBand(e0, sub(e1, e0), be, b.radiusDeg, up, frac, hKm, delta);
     return { ...a, band };
   });
 }
 export function planeAt(p: Plane, t: number): LatLon & { altKm: number } {
   const dt = t / 1000 - p.posTime;
-  const pos = destination(p, p.track, (p.velocity * dt) / 1000);
+  let pos: LatLon;
+  if (!p.turn) {
+    pos = destination(p, p.track, (p.velocity * dt) / 1000);
+  } else {
+    // Curva: arco de rumo constante durante TURN.holdS s, depois reto com o rumo
+    // atingido — integração plana local (deslocamentos de ~3 km; erro ≪ 1 m na esfera).
+    const w = p.turn * DEG, h0 = p.track * DEG;
+    const onArc = Math.min(dt, TURN.holdS), h1 = h0 + w * onArc, after = dt - onArc;
+    const dN = (p.velocity * ((Math.sin(h1) - Math.sin(h0)) / w + Math.cos(h1) * after)) / 1000;
+    const dE = (p.velocity * ((Math.cos(h0) - Math.cos(h1)) / w + Math.sin(h1) * after)) / 1000;
+    pos = destination(p, (Math.atan2(dE, dN) / DEG + 360) % 360, Math.hypot(dN, dE));
+  }
   return { ...pos, altKm: Math.max(0, p.altM + p.vrate * dt) / 1000 };
 }
 export function planeOffset(p: Plane, t: number, home: LatLon, target: Target) {
-  const oe = obsEcef(home); // observador à sua altitude (home.alt, m)
+  const oe = obsEcef(home); // observador à sua altitude (home.alt, m, + geoide EGM96)
   const pos = planeAt(p, t);
-  const v = enuVec(home, oe, geodeticToEcef(pos.lat, pos.lon, pos.altKm));
-  const body = bodyTopo(target, new Date(t), home);
+  const vGeo = enuVec(home, oe, geodeticToEcef(pos.lat, pos.lon, pos.altKm));
+  // Avião APARENTE: só a fracção da refracção do ar abaixo dele (dh = altura acima do obs., m)
+  const elGeo = azElFromEnu(vGeo).el;
+  const v = liftEnu(vGeo, planeLiftDeg(elGeo, vGeo[2] * 1000));
+  const body = bodyTopo(target, new Date(t), home); // corpo já aparente (refracção total)
   return { ...skyOffset(body.enu, v), range: len(v), body };
 }
-export const errorModel = (dtS: number, v: number, rangeKm: number) => {
-  const errKm = 0.15 + ((v * dtS) / 1000) * 0.03;
-  return { errDeg: (Math.atan(errKm / Math.max(rangeKm, 1)) * 180) / Math.PI, errS: 1 + 0.03 * dtS };
+/**
+ * Incerteza da posição projetada (P5, modelo de plane-transit): 60 m de ruído ADS-B
+ * + 0,3 m por m/s de velocidade (erro de rumo/velocidade) + growth·(idade + antecedência)
+ * em metros — growth 3 m/s em voo reto, 25 m/s em manobra. Convertida para ângulo sobre
+ * a distância ao alvo. `errS` mantém a heurística de tempo (1 + 0,03·dt).
+ */
+export const errorModel = (dtS: number, v: number, rangeKm: number, ageS = 0, maneuvering = false) => {
+  const growth = maneuvering ? 25 : 3;
+  const errM = 60 + v * 0.3 + growth * Math.max(0, ageS + dtS);
+  return { errDeg: (Math.atan2(errM / 1000, Math.max(rangeKm, 0.05)) * 180) / Math.PI, errS: 1 + 0.03 * dtS };
 };
-export function predict(p: Plane, home: LatLon, target: Target, marginDeg: number, now: number, maxKm = 30, offsetFrac = OFFSET_FRAC, horizonS = 600): PlanePrediction | null {
+export function predict(p: Plane, home: LatLon, target: Target, now: number, maxKm = 30, offsetFrac = OFFSET_FRAC, horizonS = 600): PlanePrediction | null {
+  // P4: uma correção velha demais extrapolada a 250 m/s é ficção — mostra-se o avião,
+  // mas não se prevê. (A confiança da amostra fica em `trust`, P5.)
+  const ageS = (now - p.posTime * 1000) / 1000;
+  if (ageS > FIX_AGE_MAX_S) return null;
   const body0 = bodyTopo(target, new Date(now), home);
   if (body0.el < 0) return null;
   let best = { sep: Infinity, t: now };
@@ -75,20 +169,56 @@ export function predict(p: Plane, home: LatLon, target: Target, marginDeg: numbe
     const s = planeOffset(p, t, home, target);
     if (s.sep < best.sep) best = { sep: s.sep, t };
   }
+  // Vértice sub-grade: sep(t) é suave perto do mínimo → parábola pelas 3 amostras (±50 ms)
+  if (best.t - 50 >= now && best.t + 50 <= tMax) {
+    const y0 = planeOffset(p, best.t - 50, home, target).sep;
+    const y2 = planeOffset(p, best.t + 50, home, target).sep;
+    const den = y0 - 2 * best.sep + y2;
+    if (Math.abs(den) > 1e-12) {
+      const dt = ((0.5 * (y0 - y2)) / den) * 50;
+      if (Math.abs(dt) <= 50) {
+        const tRef = best.t + dt;
+        best = { sep: planeOffset(p, tRef, home, target).sep, t: tRef };
+      }
+    }
+  }
   const at = planeOffset(p, best.t, home, target);
   const r = at.body.radiusDeg;
-  const { errDeg, errS } = errorModel((best.t - now) / 1000, p.velocity, at.range);
+  const errFor = (t: number, rangeKm: number) => errorModel((t - now) / 1000, p.velocity, rangeKm, ageS, p.maneuvering);
+  const { errDeg, errS } = errFor(best.t, at.range);
   const alternatives = withBand(p, home, target, pickAlternatives(centerSites(p, home, target, now, horizonS, maxKm)), offsetFrac);
-  if (best.sep > r + marginDeg + errDeg && alternatives.length === 0) return null;
+  // P5: a classe "perto/possível" é incerteza-consciente (sep ≤ r + Δ) em vez da
+  // margem fixa de 2°; trânsito continua a ser só o nominal (sep ≤ r).
+  if (best.sep > r + errDeg && alternatives.length === 0) return null;
   let entry: number | null = null, exit: number | null = null, marginEntry: number | null = null;
   for (let t = best.t - 120_000; t <= best.t + 120_000; t += 50) {
     if (t < now - 5000) continue;
     const s = planeOffset(p, t, home, target);
-    if (s.sep <= r + marginDeg && marginEntry === null) marginEntry = t;
+    if (s.sep <= r + errFor(t, s.range).errDeg && marginEntry === null) marginEntry = t;
     if (s.sep <= r) { if (entry === null) entry = t; exit = t; }
   }
-  const confidence = best.sep + errDeg <= r ? 'alta' : best.sep <= r + marginDeg / 2 ? 'média' : 'baixa';
-  return { plane: p, closest: best.t, minSep: best.sep, entry, marginEntry, inDiscS: entry !== null && exit !== null ? (exit - entry) / 1000 : 0, errDeg, errS, rangeKm: at.range, confidence, radiusDeg: r, alternatives };
+  // Refina entrada/saída para sub-milissegundo: bisseção sobre sep(t) = r entre a amostra
+  // dentro do disco e a vizinha fora. Sem isto a grelha de 50 ms arredonda sempre a entrada
+  // para dentro e a saída para fora, encurtando a duração em até ~100 ms.
+  const sepMinusR = (t: number) => planeOffset(p, t, home, target).sep - r;
+  const refine = (inside: number, outside: number) => {
+    for (let i = 0; i < 12; i++) {
+      const m = (inside + outside) / 2;
+      if (sepMinusR(m) <= 0) inside = m; else outside = m;
+    }
+    return (inside + outside) / 2;
+  };
+  if (entry !== null) {
+    const prev = entry - 50;
+    if (prev >= now - 5000 && sepMinusR(prev) > 0) entry = refine(entry, prev);
+  }
+  if (exit !== null) {
+    const next = exit + 50;
+    if (sepMinusR(next) > 0) exit = refine(exit, next);
+  }
+  const confidence = best.sep + errDeg <= r ? 'alta' : best.sep <= r + errDeg ? 'média' : 'baixa';
+  const trust: PlanePrediction['trust'] = ageS < 6 ? 'alta' : ageS < 15 ? 'média' : 'baixa';
+  return { plane: p, closest: best.t, minSep: best.sep, entry, marginEntry, inDiscS: entry !== null && exit !== null ? (exit - entry) / 1000 : 0, errDeg, errS, rangeKm: at.range, confidence, trust, radiusDeg: r, alternatives };
 }
 export function planeTrack(p: Plane, home: LatLon, target: Target, center: number, maxDeg: number): SkyPoint[] {
   const pts: SkyPoint[] = [];

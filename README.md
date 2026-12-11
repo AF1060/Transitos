@@ -1,1 +1,210 @@
 # Trânsitos Solares e Lunares
+
+App pessoal de previsão de trânsitos de aviões (e ISS) sobre o disco solar/lunar — frontend
+Vite/React, backend Netlify Functions, Postgres.
+
+> **README reescrito a 2026-12-11.** Documenta as alterações feitas na sessão de dez de 2026 e o
+> que resta a fazer. O conteúdo anterior (migração da Zite, instruções de deploy, limitações
+> originais) continua no histórico do ficheiro:
+> `git log -p --follow README.md`.
+
+---
+
+## Alterações feitas (sessão de dez 2026)
+
+### 1. Auditoria numérica das fórmulas — `verify/`
+- Novo harness **`verify/transitCheck.ts`** (16 secções: corpo, topocêntrico, raio angular,
+  interpolação, projeção, geodesia, previsão, offset, ECEF, ISS, geoid/refracção, curvas) e
+  relatório **`verify/REPORT.md`**. Todos os runs ficam em `verify/results-*.txt`.
+- Correções encontradas e aplicadas:
+  - **Frame sidéreo**: `bodyEcefKm` usava GMST — passou a **GAST** (equação dos equinócios,
+    ±17″); era um desvio sistemático de ~0,004–0,005° em azimute.
+  - **Entrada/saída sub-milissegundo**: `predict()` interpola o instante exato do alinhamento
+    (Δ = 0,0 ms contra a referência independente nas 3 secções sintéticas).
+- Auditoria completa em `verify/REPORT.md` (16 secções verdes, 0 REVER).
+
+### 2. Comparação com outras apps — `verify/COMPARE.md`
+- Fórmulas confrontadas com **Deliaz/plane-transit** (código-fonte — referência principal),
+  **Transit Chaser** (documentação) e **PhotoTools+** (só nível de features — login-walled).
+- **`verify/refractionImpact.ts`** quantifica o gap de refracção para Portugal (0,13–0,19° a
+  elevações baixas → 1–3 s de erro de trânsito).
+- Levantamento priorizado **P1–P7** em `verify/COMPARE.md` §5 — P1–P5 implementados (abaixo).
+
+### 3. P1 — Datum geodésico (EGM96)
+- **`src/lib/geoid.ts`** (+ espelho `netlify/functions/_geoid.ts`): `LatLon.alt` (nível do mar) é
+  convertido para o elipsoide com o geoide EGM96 (≈ +53 m Lisboa, +55 Porto, +47 Faro).
+- `obsEcef()` usa o datum correto; `alt_baro` (ADS-B) recebe +N; `alt_geom` (GNSS, já elipsoidal)
+  é preferido; `hAbove` pré-filtra aviões abaixo do observador.
+- Antes disto, um avião com `alt_geom` a 20 km era desenhado ~0,15° (meio raio do disco) alto.
+- Encaixa com a feature existente de altitude do observador (Definições → Localização).
+
+### 4. P2 — Refracção atmosférica diferencial
+- `bodyTopo` devolve a posição **aparente** do Sol/Lua (elevação geométrica + refracção total,
+  Saemundsson/Meeus); avião e ISS só recebem a **fracção** do ar por baixo deles (`refrShare`,
+  refractividade exponencial, escala 8 km: 6 % a 1 km, 43 % a 10 km).
+- Locais alternativos (`centerSites`) e faixas (`offsetBand`) inclinam-se pela mesma diferencial.
+- "A refracção cancela-se" estava errado: 0,05° a 10° de elevação, 0,13° a 3° → trânsitos
+  baixos atrasados 1–3 s. Validado na secção S15; modelo usado por plane-transit em campo.
+
+### 5. P3 — Curvas de voo e manobra
+- **`turnRate()`** (janela 12 s, ≥0,3 °/s, balanço ≥2°, teto ±4 °/s) alimentado por histórico
+  por avião em `AircraftContext.ingest`; `planeAt` voa um **arco de 12 s** e depois segue reto
+  na direção atingida (chord 2,951 km vs 3,000 km reto — verificado).
+- **Flag de manobra** (salto de rumo >4° ou de vr >3 m/s) → crescimento da incerteza
+  **3 → 25 m/s** e aviso **⚠ manobra** na lista e no detalhe.
+
+### 6. P4 — Higiene de latência do feed
+- Fix repetido idêntico → mantém-se o `posTime` **mais antigo** (latência só torna um fix mais
+  novo; jitter até ±1 s ≈ ±250 m).
+- **Desvio relógio feed↔nós**: mínimo de 10 min de (`agora − feed.now`), clamp −0,3…5 s,
+  somado ao `posTime` — sempre na direção "mais antigo".
+- **Gate `FIX_AGE_MAX_S = 60`** dentro de `predict`: com >60 s, o avião continua visível no
+  radar mas a previsão é suprimida (não se adivinha 45 km de fantasma).
+- Prioridade justificada: a latência do feed é o maior erro real medido pelo plane-transit.
+
+### 7. P5 — Incerteza e confiança
+- **`errorModel(dt, v, range, idade, manobra)`** = `atan2(60 + gs·0,3 + growth·(idade+dt), range)`
+  com growth 3 m/s (reto) / 25 m/s (manobra) — ancoras: 0,258° a 30 km, t=0.
+- **Trust por idade do fix**: <6 s **alta**, <15 s **média**, senão **baixa** — apresentado na
+  lista e no detalhe ao lado das estimativas.
+- Banda "perto" passa a `sep ≤ r + errDeg` **por amostra** (banda a crescer com o horizonte);
+  a margem fixa de 2° saiu da classificação — `settings.marginDegrees` fica só como anel visual
+  "Orla do disco" nos diagramas. Trânsito continua nominal (`sep ≤ r`).
+
+### 8. Recolha externa + Postgres externo (cabe no plano Free)
+- `collectSightings` perdeu o `config.schedule` da Netlify **e o `END_AT`** — passa a ser
+  despertado por um scheduler externo (cron-job.org ou GitHub Actions) com segredo
+  (`X-Cron-Token`); recusa tudo sem token.
+- `_db.ts` deixou a Netlify Database (consumo por créditos incompatível com o Free) e passou a
+  `pg` + `DATABASE_URL` — Supabase ou Neon, mesma interface `db.sql`. Detalhes na secção
+  **"Recolha externa"** abaixo.
+
+### Estado da verificação (2026-12-11)
+| Check | Resultado |
+|---|---|
+| `tsc -b` | ✅ |
+| `vite build` | ✅ |
+| Typecheck das funções Netlify | ✅ |
+| Harness `verify/transitCheck.ts` (16 secções) | ✅ 0 REVER, 19 OK — `verify/results-recheck.txt` |
+
+Branch **`arena/7158b987-transitos`** pushed (`3025d58` trabalho completo + `2584ca4` recheck);
+tag de segurança **`backup/pre-merge-3025d58-final`** no GitHub.
+
+---
+
+## Recolha externa — como activar (cron-job.org)
+
+A função `collectSightings` já **não tem agendamento próprio na Netlify** (`config.schedule`
+removido) nem **`END_AT`** — passou a ser despertada de fora, com segredo. Motivo: o cron nativo
+1×/minuto 24/7, somado à Netlify Database acordada continuamente, rebentava os 300 créditos/mês
+do plano Free. A interface das funções não mudou — só a forma como são acordadas e onde está a BD.
+
+### 1. Base de dados externa (obrigatória)
+
+A Netlify Database ficou de fora (o seu consumo por créditos não cabe no Free com nenhuma
+cadência). Escolhe uma — o código é igual para as duas, liga por `DATABASE_URL`:
+
+| | **Supabase Free** (recomendado) | **Neon Free** |
+|---|---|---|
+| Cadência segura no cron-job.org | **`*/5 * * * *`** (5 min) | **`*/15 * * * *`** (15 min) |
+| Porquê | sem medição de compute; a BD só pausa aos 7 dias sem actividade (o cron evita) | 100 CU-h/mês: aos 5 min a BD nunca dorme (≈182 CU-h ❌); aos 15 min fica ≈72 CU-h ✓ |
+| Armazenamento | 500 MB (folgado: ~5–10 MB/mês) | 1 GB |
+| Backups | não — faz um `pg_dump` de vez em quando | restore 6 h + 1 snapshot manual |
+
+Passos (qualquer uma): criar conta → criar projecto → copiar a ligação **do pooler**
+(`postgresql://…`, com `sslmode=require`) → na SQL Editor, correr **por ordem**
+`netlify/database/migrations/0001_init.sql` e depois `0002_observer_altitude.sql`.
+
+### 2. Variáveis de ambiente na Netlify
+
+Em **Site configuration → Environment variables**:
+- `DATABASE_URL` — a ligação copiada no passo 1;
+- `CRON_TOKEN` — segredo novo: `openssl rand -hex 24`. Nunca commitar.
+
+### 3. Testar a função
+
+```bash
+curl -s -H "X-Cron-Token: <CRON_TOKEN>" https://<site>/api/collectSightings
+```
+
+Esperado: `{"results":[…]}` (com `"skipped"` quando não há nada a recolher — é normal).
+`401` = token em falta ou errado. Sem `CRON_TOKEN` definido, a função recusa tudo.
+
+### 4. Criar o job no cron-job.org (gratuito, sem cartão)
+
+1. Regista-te em <https://cron-job.org> e confirma o email.
+2. **Create Cronjob** e preencher:
+   - **URL**: `https://<site>/api/collectSightings`
+   - **Request method**: GET
+   - **Custom headers**: `X-Cron-Token: <CRON_TOKEN>`
+   - **Schedule**: `*/5 * * * *` (Supabase) ou `*/15 * * * *` (Neon)
+   - **Time zone**: `Europe/Lisbon`
+3. **Save** → **Test run** → confirmar resposta 200 com `"results"`.
+4. Em **Notifications**: activa aviso por email quando falhar (sem isso, o job só é suspenso
+   após 25 falhas seguidas e demoras a reparar).
+5. **Enable**. Feito — a recolha volta a correr sozinha, ao ritmo escolhido.
+
+### Alternativa: GitHub Actions
+
+Repo público = grátis, sem limite de minutos:
+
+```yaml
+# .github/workflows/collect.yml
+name: collect sightings
+on:
+  schedule:
+    - cron: '*/5 * * * *'   # GitHub usa UTC — ajusta à janela que quiseres
+  workflow_dispatch:
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsS -H "X-Cron-Token: ${{ secrets.CRON_TOKEN }}" https://<site>/api/collectSightings
+```
+
+Guarda `CRON_TOKEN` em **Settings → Secrets and variables → Actions**. Aviso: workflows
+agendados são **desactivados após 60 dias sem actividade no repo** — por isso o cron-job.org é
+a opção principal (e o GitHub Actions não tem `*/1` livre… o mínimo dele é 5 min, igual aqui).
+
+### Custos resultantes (Netlify Free = 300 créditos)
+
+| Componente | Créditos/mês |
+|---|---|
+| Interactivo (1–2 h/dia de app aberta) | ~60–80 |
+| Recolha externa `*/5` (`*/15`) | ~35 (≈12) |
+| Deploys de produção (15 cada, ~2/mês) | ~30 |
+| Banda + pedidos web | ~4 |
+| **Total** | **≈ 110–150 ✓ dentro do Free** |
+
+---
+
+## O que resta a fazer
+
+### Imediato
+- [ ] **Activar a recolha externa** — passos 1–4 da secção "Recolha externa" acima:
+      `DATABASE_URL` + `CRON_TOKEN` na Netlify, migrações na BD escolhida e job no cron-job.org.
+- [ ] **Merge da branch em `main`** — fast-forward, zero conflitos (o `main` não avançou).
+      Pendente da confirmação do utilizador; PR de uma clicagem:
+      <https://github.com/AF1060/Transitos/pull/new/arena/7158b987-transitos>
+- [ ] **Verificar em produção na Netlify** — único teste real que falta: recolha externa,
+      base de dados e chamadas ADS-B a partir da rede da Netlify (o build e o empacotamento
+      já estão testados).
+
+### Melhorias em aberto (ver `verify/COMPARE.md` §5)
+- [ ] **P6 — Calibração em campo**: registar previsões vs observações reais por local/sessão
+      (log de passes) para calibrar o offset sistemático e medir o erro real. É o maior salto
+      restante — os modelos P1–P5 são fiáveis, mas sem observações não há correção sistemática.
+- [ ] **P7 — Raio aparente do Sol** (cosmético): usar o diâmetro aparente real (≈0,533°) em vez
+      do fixo 0,525° — afeta só a estimativa visual da largura do disco.
+
+### Pendências técnicas herdadas da migração
+- [ ] Validação de entradas das funções não portada da Zite (`zod`): só `await req.json()` direto.
+- [ ] IP de saída partilhado do serverless: a adsb.fi pode continuar a devolver 403
+      (a chave FlyItalyADSB deve resolver na prática).
+- [ ] Sem login — decisão assumida (app pessoal, URL não partilhado).
+
+### Limitações de modelo assumidas
+- Locais alternativos assumem a mesma altitude do ponto de observação (terreno real noutro
+  sítio pode diferir); depressão do horizonte não aplicada (depende do terreno envolvente).
+- Refracção usa o modelo standard (Saemundsson/Meeus) sem pressão/temperatura locais —
+  a calibração de campo (P6) poderá absorver o resíduo.

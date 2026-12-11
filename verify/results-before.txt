@@ -1,0 +1,113 @@
+Auditoria das fórmulas de trânsito de avião no disco solar/lunar
+observador: 38.7223°, -9.1393°, alt 100 m · 2026-12-11T01:42:15.832Z
+
+━━ S1 · posição topocentrica: bodyTopo vs astronomy-engine (Equator+Horizon) 
+  amostras com el>5°: 28
+  |Δaz·cos(el)|  max 0.0021°   média 0.0014°
+  |Δel|          max 0.0018°   média 0.0009°
+  pior caso: Sol Porto 2026-07-15T12:23:45.000Z · az 168.5630 vs 168.5692
+  esperado do erro GMST vs GAST: ≤0,005° (equação dos equinócios, ±17″)
+
+━━ S2 · isolamento do frame: GMST (satellite.js) vs GAST (astronomy-engine) 
+  |GAST − GMST|  max 0.0031°  média 0.0020°  (58 instantes ao longo de 13 meses)
+  bodyTopo COM GAST vs referência:  |Δaz·cos(el)| max 0.0000°   |Δel| max 0.0000°
+  (com GMST, ver S1: o desvio deve ser ~0,004–0,005°; com GAST deve cair para ≪0,001°)
+
+━━ S3 · raio angular aparente do disco ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Sol: distância 152015993 km (ref 152015993 km) · raio 0.2623° (ref 0.2623°) · diâmetro 0.5247° · Δraio -0.0″
+  Lua: distância 386472 km (ref 386472 km) · raio 0.2576° (ref 0.2576°) · diâmetro 0.5152° · Δraio -0.0″
+  esperado: diâmetro Solar ≈0,533°, Lunar ≈0,49–0,55° (varia com a distância)
+
+━━ S4 · interpolação de bodyEcefKm (passo de 300 s) ━━━━━━━━━━━━━━━━━━
+  erro máx. do vetor do corpo: 0.0646 km → 0.005″ angular
+  (limite útil p/ trânsito: ~0,001° = 3,6″)
+
+━━ S5 · skyOffset: sep vs produto escalar direto ━━━━━━━━━━━━━━━━━━━━━
+  |sep − acos(direto)| máx 3.06e-12°
+  |√(x²+y²) − sep|     máx 1.14e-1°  (projeção tangente vs ângulo verdadeiro)
+
+━━ S6 · round-trips geodesia/ECEF + rayEarth ━━━━━━━━━━━━━━━━━━━━━━━━━
+  geodetic→ECEF→geodetic: erro máx 2.84e-14° de lat/lon, 0.0000 m de altura
+  rayEarth ↓ (origem 10 km, chão a 0,5 km): h = 0.5000 km OK
+  rayEarth ↓ (origem 10 km, chão ao nível do mar): h = 0.0000 km (≈0) OK
+  rayEarth ↑ (raio para cima): null OK
+
+━━ S7 · predict() vs referência fina (grelha 1 ms + bissecção) ━━━━━━━
+  Lua 14:12:15.900 (dados com 60 s de atraso)
+    entrada : predict 14:12:15.500 · ref 14:12:15.498 · Δ 1.4 ms
+    saída   : predict 14:12:16.300 · ref 14:12:16.301 · Δ -1.4 ms
+    centro  : Δ 0.0 ms · minSep predict 0.00000° vs ref 0.00000° (r = 0.2466°)
+    duração : predict 0.800 s · ref 0.803 s · Δ -2.9 ms
+    confiança média · errModel ±1.48° / ±2.8 s · alternativas 4
+  Sol 11:12:15.904 (dados com 45 s de atraso)
+    entrada : predict 11:12:15.504 · ref 11:12:15.472 · Δ 31.9 ms
+    saída   : predict 11:12:16.304 · ref 11:12:16.335 · Δ -31.9 ms
+    centro  : Δ 0.0 ms · minSep predict 0.00000° vs ref 0.00000° (r = 0.2707°)
+    duração : predict 0.800 s · ref 0.864 s · Δ -63.7 ms
+    confiança média · errModel ±1.22° / ±2.3 s · alternativas 4
+  Lua 15:12:15.900 (dados com 0 s de atraso)
+    entrada : predict 15:12:15.500 · ref 15:12:15.493 · Δ 7.0 ms
+    saída   : predict 15:12:16.300 · ref 15:12:16.306 · Δ -7.0 ms
+    centro  : Δ 0.0 ms · minSep predict 0.00000° vs ref 0.00000° (r = 0.2466°)
+    duração : predict 0.800 s · ref 0.814 s · Δ -14.0 ms
+    confiança média · errModel ±0.36° / ±1.0 s · alternativas 4
+
+━━ S8 · centerSites: o observador calculado vê o avião no centro do disco 
+  site 0.00 km @ 355.1° t=14:12:16.011 → sep 0.00000° (esperado ≈0)
+  site 4.23 km @ 84.9° t=14:11:59.011 → sep 0.00000° (esperado ≈0)
+  site 4.23 km @ 264.9° t=14:12:33.011 → sep 0.00000° (esperado ≈0)
+  site 8.46 km @ 84.9° t=14:11:42.011 → sep 0.00000° (esperado ≈0)
+  → melhor site: sep 0.00000° OK (<0,01°)
+
+━━ S9/S10 · offsetBand: sitios abaixo/acima + discEdgeS ━━━━━━━━━━━━━━
+  r = 0.2466° · frac = 0.8 · sep esperada nos sitios deslocados = 0.1973°
+  centro : sep 0.00000° (esperado ≈0)
+  abaixo : sep 0.1973° · y -0.1973° (sinal negativo = abaixo do centro ✓)
+  acima  : sep 0.1973° · y 0.1973° (sinal positivo = acima do centro ✓)
+  |sep − frac·r|: abaixo 0.00001° · acima 0.00001°
+  halfWidthM 189.3 m · discCentreS 0.798 s · discEdgeS 0.479 s
+  duração real no sitio abaixo: 0.485 s vs discEdgeS 0.479 s → Δ 6.5 ms
+
+━━ S11 · geometria exata vs aproximações planas (filtro do coletor e altitude) 
+  (a) distância total de alinhamento do avião a 10 000 m (plano vs esfera):
+     el=10°: plano 56.146 km · exato 54.725 km · plano−exato 1.420 km (2.60 %)
+     el=20°: plano 27.200 km · exato 27.000 km · plano−exato 0.200 km (0.74 %)
+     el=30°: plano 17.147 km · exato 17.081 km · plano−exato 0.067 km (0.39 %)
+     el=45°: plano 9.900 km · exato 9.877 km · plano−exato 0.023 km (0.23 %)
+     el=60°: plano 5.716 km · exato 5.705 km · plano−exato 0.010 km (0.18 %)
+  (b) esfera: |Δ| por altitude do observador vs fórmula h/tan(el):
+     h= 100 m el=30°: |Δ| esfera 0.1721 km · h/tan 0.1732 km → -0.62 %
+     h= 500 m el=30°: |Δ| esfera 0.8607 km · h/tan 0.8660 km → -0.61 %
+     h=1000 m el=30°: |Δ| esfera 1.7217 km · h/tan 1.7321 km → -0.60 %
+     h=2000 m el=30°: |Δ| esfera 3.4441 km · h/tan 3.4641 km → -0.58 %
+     h=1000 m el=10°: |Δ| esfera 5.4095 km · h/tan 5.6713 km → -4.62 %
+  (c) reprodução com rayEarth (elipsoide WGS84, código da app) vs h/tan(el) [README afirma ≈+1,4 %]:
+     h= 100 m: |Δ| rayEarth 0.1730 km · h/tan 0.1732 km → -0.14 %
+     h= 500 m: |Δ| rayEarth 0.8647 km · h/tan 0.8660 km → -0.15 %
+     h=1000 m: |Δ| rayEarth 1.7290 km · h/tan 1.7321 km → -0.17 %
+     h=2000 m: |Δ| rayEarth 3.4567 km · h/tan 3.4641 km → -0.21 %
+  → o coletor/routeStats usam só a fórmula plana como filtro (raio 50 km): erro ~±1 km no limite
+
+━━ S12 · errorModel (heurística) — valores a 30 km, 250 m/s ━━━━━━━━━━
+  dt=  0 s → ±0.286° · ±1.00 s (≈ 0.150 km de incerteza lateral)
+  dt= 30 s → ±0.716° · ±1.90 s (≈ 0.375 km de incerteza lateral)
+  dt= 60 s → ±1.146° · ±2.80 s (≈ 0.600 km de incerteza lateral)
+  dt=120 s → ±2.005° · ±4.60 s (≈ 1.050 km de incerteza lateral)
+  dt=300 s → ±4.574° · ±10.00 s (≈ 2.400 km de incerteza lateral)
+  dt=600 s → ±8.811° · ±19.00 s (≈ 4.650 km de incerteza lateral)
+
+━━ S13 · `destination` (esfera R=6371) vs geodesica verdadeira (Karney/WGS84) 
+  brg   0° 150 km: erro lateral 0.0 m · longitudinal 232.0 m · total 232.0 m
+  brg  90° 150 km: erro lateral -1.1 m · longitudinal -364.8 m · total 364.8 m
+  brg  45° 150 km: erro lateral -304.0 m · longitudinal -65.8 m · total 311.0 m
+  brg 135°  60 km: erro lateral 123.4 m · longitudinal -21.8 m · total 125.3 m
+  brg 300°  30 km: erro lateral 53.1 m · longitudinal -42.4 m · total 68.0 m
+  brg  45°  15 km: erro lateral -30.7 m · longitudinal -5.9 m · total 31.2 m
+  (comparar com o erro mínimo do ADS-B assumido: 150 m + 3% da distância percorrida)
+
+━━ S14 · casos-limite ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  skyOffset com corpo exatamente no zenith: x=NaN y=NaN sep=0.5729673441409197 → NaN (degeneração em el=90°)
+    (irrealizável em Lisboa: declinação lunar máx ±28,6° < lat 38,7°; possível até latitudes ≤28,6°)
+  predict(Sol) à noite (el=-56.3146°): null OK
+
+FIM
