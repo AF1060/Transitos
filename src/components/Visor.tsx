@@ -9,6 +9,15 @@ import { cn } from '../lib/utils';
 
 const ZOOMS = [2, 5, 15];
 
+/** Grafismo de avião (vista de cima, nariz para +x), ~20 unidades de comprimento. */
+const PLANE_PATHS = [
+  'M9.5 0 C9.5 .9 8 1.3 6 1.4 L-8 1.4 C-9 1.2 -9.6 .7 -9.8 0 C-9.6 -.7 -9 -1.2 -8 -1.4 L6 -1.4 C8 -1.3 9.5 -.9 9.5 0 Z',
+  'M2.5 -1.2 L-2.5 -6.8 L-4.6 -6.8 L-0.6 -1.2 Z',
+  'M2.5 1.2 L-2.5 6.8 L-4.6 6.8 L-0.6 1.2 Z',
+  'M-6.6 -1 L-9.8 -3.6 L-10.8 -3.6 L-8.6 -1 Z',
+  'M-6.6 1 L-9.8 3.6 L-10.8 3.6 L-8.6 1 Z',
+];
+
 /** Contagem em m:ss para o contador grande (estilo PhotoTools). */
 const mmss = (ms: number) => {
   const s = Math.max(0, Math.ceil(ms / 1000));
@@ -94,8 +103,8 @@ export default function Visor({ predictions, now }: { predictions: PlanePredicti
           </clipPath>
         </defs>
 
-        {/* corpo */}
-        <g opacity={belowHorizon ? 0.35 : 1} style={belowHorizon ? { filter: 'grayscale(1)' } : undefined}>
+        {/* corpo — a cor natural mantém-se sempre; abaixo do horizonte só atenua */}
+        <g opacity={belowHorizon ? 0.5 : 1}>
           <image
             href={target === 'Lua' ? '/visor/lua.png' : '/visor/sun.jpg'}
             x={-r} y={-r} width={2 * r} height={2 * r}
@@ -150,8 +159,8 @@ export default function Visor({ predictions, now }: { predictions: PlanePredicti
                 <path d={path(fut)} fill="none" stroke={color} strokeWidth={isCross ? 1.3 : 0.7}
                   strokeDasharray={isCross ? undefined : '2 2'} strokeOpacity={isCross ? 1 : 0.6} />
               )}
-              <g transform={`translate(${gx.toFixed(1)} ${gy.toFixed(1)}) rotate(${ang.toFixed(1)})`}>
-                <path d="M4.2 0 L-2.4 1.9 L-2.4 -1.9 Z" fill={color} />
+              <g transform={`translate(${gx.toFixed(1)} ${gy.toFixed(1)}) rotate(${ang.toFixed(1)}) scale(${(r * 0.035).toFixed(3)})`} fill={color}>
+                {PLANE_PATHS.map((d, i) => <path key={i} d={d} />)}
               </g>
               {(isCross || isNear) && (
                 <text x={gx + 4.5} y={gy - 3} fontSize={4} fill={color}>
