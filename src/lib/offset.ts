@@ -4,7 +4,13 @@ export interface OffsetBand {
   frac: number; centre: LatLon; below: LatLon; above: LatLon;
   halfWidthM: number; belowBrg: number; discCentreS: number; discEdgeS: number;
 }
-export function offsetBand(pe: Vec, vel: Vec, be: Vec, radiusDeg: number, up: Vec, frac = OFFSET_FRAC, hKm = 0): OffsetBand | null {
+/**
+ * Faixa onde o avião cruza o disco com deslocamento `frac·r` do centro.
+ * `deltaRad` (rad) é a diferencial de refracção corpo−avião: inclina as raias para
+ * que os pontos de solo correspondam ao alinhamento APARENTE (o corpo levantado pela
+ * refracção total, o avião só pela fracção abaixo dele), não à geometria crua.
+ */
+export function offsetBand(pe: Vec, vel: Vec, be: Vec, radiusDeg: number, up: Vec, frac = OFFSET_FRAC, hKm = 0, deltaRad = 0): OffsetBand | null {
   const u = norm(sub(be, pe));
   const vp: Vec = [vel[0] - dot(vel, u) * u[0], vel[1] - dot(vel, u) * u[1], vel[2] - dot(vel, u) * u[2]];
   const speed = len(vp);
@@ -14,12 +20,15 @@ export function offsetBand(pe: Vec, vel: Vec, be: Vec, radiusDeg: number, up: Ve
   if (dot(n, up) > 0) n = [-n[0], -n[1], -n[2]];
   const d = frac * radiusDeg * DEG;
   const [c, s] = [Math.cos(d), Math.sin(d)];
+  const tilt = (w: Vec): Vec =>
+    deltaRad !== 0 ? norm([w[0] + deltaRad * up[0], w[1] + deltaRad * up[1], w[2] + deltaRad * up[2]]) : w;
   const ground = (sign: number): LatLon | null => {
-    const w: Vec = norm([u[0] * c + sign * n[0] * s, u[1] * c + sign * n[1] * s, u[2] * c + sign * n[2] * s]);
+    const w = tilt(norm([u[0] * c + sign * n[0] * s, u[1] * c + sign * n[1] * s, u[2] * c + sign * n[2] * s]));
     const g = rayEarth(pe, [-w[0], -w[1], -w[2]], hKm);
     return g ? ecefToGeodetic(g) : null;
   };
-  const gc = rayEarth(pe, [-u[0], -u[1], -u[2]], hKm);
+  const wgc = tilt(u);
+  const gc = rayEarth(pe, [-wgc[0], -wgc[1], -wgc[2]], hKm);
   const below = ground(1), above = ground(-1);
   if (!gc || !below || !above) return null;
   const centre = ecefToGeodetic(gc);

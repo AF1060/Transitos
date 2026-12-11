@@ -1,6 +1,6 @@
 import * as satellite from 'satellite.js';
-import { bodyEcefKm, bodyTopo, Target } from './astro';
-import { DEG, Vec, LatLon, sub, norm, dot, rayEarth, segDist, geodeticToEcef, obsEcef, ecefToGeodetic, enuVec, skyOffset, len, haversineKm, bearingDeg } from './geo';
+import { bodyEcefKm, bodyTopo, Target, bodyLiftDeg, planeLiftDeg, liftEnu } from './astro';
+import { DEG, Vec, LatLon, sub, norm, dot, rayEarth, segDist, geodeticToEcef, obsEcef, obsHeightKm, ecefToGeodetic, enuVec, azElFromEnu, skyOffset, len, haversineKm, bearingDeg } from './geo';
 import { offsetBand, OffsetBand } from './offset';
 export type SatRec = satellite.SatRec;
 export const makeSat = (l1: string, l2: string) => satellite.twoline2satrec(l1, l2);
@@ -16,8 +16,12 @@ function sampleAt(sat: SatRec, target: Target, obs: LatLon, oe: Vec, t: number) 
   const date = new Date(t);
   const iss = issEcef(sat, date);
   if (!iss) return null;
-  const vb = enuVec(obs, oe, bodyEcefKm(target, date));
-  const vi = enuVec(obs, oe, iss);
+  const vbGeo = enuVec(obs, oe, bodyEcefKm(target, date));
+  const viGeo = enuVec(obs, oe, iss);
+  // aparentes: corpo com refracção total, ISS só com a fracção abaixo dela (~98 % a 400 km)
+  const vb = liftEnu(vbGeo, bodyLiftDeg(azElFromEnu(vbGeo).el));
+  const elI = azElFromEnu(viGeo).el;
+  const vi = liftEnu(viGeo, planeLiftDeg(elI, viGeo[2] * 1000)); // viGeo[2] = altura acima do obs. (km)
   return { ...skyOffset(vb, vi), range: len(vi) };
 }
 export function analyzeAt(sat: SatRec, target: Target, obs: LatLon, center: number, halfS = 20, stepS = 0.01): Analysis {
@@ -39,14 +43,31 @@ export function skyTrack(sat: SatRec, target: Target, obs: LatLon, center: numbe
   for (let t = center - 30_000; t <= center + 30_000; t += 20) { const s = sampleAt(sat, target, obs, oe, t); if (s && Math.abs(s.x) <= maxDeg && Math.abs(s.y) <= maxDeg) pts.push({ t, x: s.x, y: s.y }); }
   return pts;
 }
-function centerGround(sat: SatRec, target: Target, date: Date, hKm = 0): Vec | null { const iss = issEcef(sat, date); if (!iss) return null; return rayEarth(iss, norm(sub(iss, bodyEcefKm(target, date))), hKm); }
+function centerGround(sat: SatRec, target: Target, date: Date, home: LatLon): Vec | null {
+  const iss = issEcef(sat, date);
+  if (!iss) return null;
+  const hKm = obsHeightKm(home);
+  const d0 = norm(sub(iss, bodyEcefKm(target, date)));
+  const G0 = rayEarth(iss, d0, hKm);
+  if (!G0) return null;
+  // alinhamento APARENTE: inclinar o raio por Δ = R·(1−shareISS) — mesma correcção
+  // aplicada aos locais de avião (corpo levantado em totalidade, ISS ~98 % disso)
+  const g0 = ecefToGeodetic(G0);
+  const elL = azElFromEnu(enuVec({ lat: g0.lat, lon: g0.lon }, G0, iss)).el;
+  const dh = (ecefToGeodetic(iss).h - hKm) * 1000;
+  const delta = (bodyLiftDeg(elL) - planeLiftDeg(elL, dh)) * DEG;
+  if (delta <= 1e-9) return G0;
+  const up = norm(geodeticToEcef(g0.lat, g0.lon, 0));
+  const d = norm([d0[0] - delta * up[0], d0[1] - delta * up[1], d0[2] - delta * up[2]]);
+  return rayEarth(iss, d, hKm) ?? G0;
+}
 export interface IssTransit { id: string; target: Target; center: number; site: LatLon; siteDistKm: number; siteBearing: number; atSite: Analysis; atHome: Analysis; siteOffset: 'centro' | 'abaixo' | 'acima'; band: OffsetBand | null; }
 export interface SearchOptions { home: LatLon; maxTravelKm: number; minElevDeg: number; offsetFrac?: number; days: number; onProgress?: (p: number) => void; }
 const tick = () => new Promise((r) => setTimeout(r, 0));
 export interface NearestMiss { distKm: number; at: number; lat: number; lon: number; bearing: number; }
 export interface SearchResult { transits: IssTransit[]; nearest: NearestMiss | null; }
 export async function searchTransits(sat: SatRec, target: Target, o: SearchOptions): Promise<SearchResult> {
-  const home = o.home; const he = obsEcef(home); const up = norm(he); const hKm = (home.alt ?? 0) / 1000;
+  const home = o.home; const he = obsEcef(home); const up = norm(he); const hKm = obsHeightKm(home);
   const start = Date.now(); const end = start + o.days * 86400_000; const step = 5000;
   const minSin = Math.sin((o.minElevDeg - 3) * DEG); const out: IssTransit[] = []; let nearest: NearestMiss | null = null;
   let prevG: Vec | null = null; let prevT = 0; let i = 0;
@@ -54,7 +75,7 @@ export async function searchTransits(sat: SatRec, target: Target, o: SearchOptio
     if (++i % 4000 === 0) { o.onProgress?.((t - start) / (end - start)); await tick(); }
     const date = new Date(t); const b = bodyEcefKm(target, date);
     if (dot(norm(sub(b, he)), up) < minSin) { prevG = null; continue; }
-    const G = centerGround(sat, target, date, hKm);
+    const G = centerGround(sat, target, date, home);
     if (!G) { prevG = null; continue; }
     const g = ecefToGeodetic(G); const d = haversineKm(home, g);
     if (!nearest || d < nearest.distKm) nearest = { distKm: d, at: t, lat: g.lat, lon: g.lon, bearing: bearingDeg(home, g) };
@@ -68,14 +89,16 @@ export async function searchTransits(sat: SatRec, target: Target, o: SearchOptio
   return { transits: out, nearest };
 }
 function refine(sat: SatRec, target: Target, o: SearchOptions, he: Vec, t0: number, t1: number): IssTransit | null {
-  const hKm = (o.home.alt ?? 0) / 1000;
+  const hKm = obsHeightKm(o.home);
   let best = Infinity, bestT = t0;
-  const scan = (a: number, b: number, s: number) => { for (let t = a; t <= b; t += s) { const G = centerGround(sat, target, new Date(t), hKm); if (!G) continue; const d = len(sub(G, he)); if (d < best) { best = d; bestT = t; } } };
+  const scan = (a: number, b: number, s: number) => { for (let t = a; t <= b; t += s) { const G = centerGround(sat, target, new Date(t), o.home); if (!G) continue; const d = len(sub(G, he)); if (d < best) { best = d; bestT = t; } } };
   scan(t0, t1, 50); scan(bestT - 60, bestT + 60, 2);
-  const G = centerGround(sat, target, new Date(bestT), hKm); if (!G) return null;
+  const G = centerGround(sat, target, new Date(bestT), o.home); if (!G) return null;
   const g = ecefToGeodetic(G); const centre = { lat: g.lat, lon: g.lon };
   const date = new Date(bestT); const i0 = issEcef(sat, date), i1 = issEcef(sat, new Date(bestT + 1000));
-  const band = i0 && i1 ? offsetBand(i0, sub(i1, i0), bodyEcefKm(target, date), bodyTopo(target, date, centre).radiusDeg, norm(geodeticToEcef(centre.lat, centre.lon, 0)), o.offsetFrac, hKm) : null;
+  const bTopo = bodyTopo(target, date, centre);
+  const deltaIss = i0 ? (bodyLiftDeg(bTopo.elGeo) - planeLiftDeg(bTopo.elGeo, (ecefToGeodetic(i0).h - hKm) * 1000)) * DEG : 0;
+  const band = i0 && i1 ? offsetBand(i0, sub(i1, i0), bodyEcefKm(target, date), bTopo.radiusDeg, norm(geodeticToEcef(centre.lat, centre.lon, 0)), o.offsetFrac, hKm, deltaIss) : null;
   let site: LatLon = { ...centre, alt: o.home.alt }; let siteOffset: IssTransit['siteOffset'] = 'centro'; let dist = haversineKm(o.home, centre);
   if (dist > o.maxTravelKm) {
     if (!band) return null;

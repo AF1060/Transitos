@@ -1,5 +1,5 @@
 import { bodyTopo, Target } from './_astro';
-import { DEG, destination, haversineKm, LatLon } from './_geo';
+import { DEG, destination, haversineKm, LatLon, obsHeightKm } from './_geo';
 import { fetchPlanes, RawPlane } from './_aircraftSources';
 import { db } from './_db';
 
@@ -15,7 +15,7 @@ function lisbonParts(d: Date) {
 function relevant(p: RawPlane, home: LatLon, up: { body: Target; az: number; el: number }[]) {
   for (const b of up) {
     const back = (b.az + 180) % 360;
-    const hAbove = p.altM - (home.alt ?? 0); // altura do avião ACIMA do observador
+    const hAbove = p.altM - obsHeightKm(home) * 1000; // altura do avião ACIMA do observador (elipsoide)
     if (hAbove <= 0) continue;
     const d = hAbove / 1000 / Math.tan(b.el * DEG);
     if (d > 300) continue;

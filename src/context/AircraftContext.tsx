@@ -2,7 +2,7 @@ import { recordPlanes } from '../lib/sightings';
 import { createContext, useContext, useEffect, useMemo, useState, ReactNode } from 'react';
 import { getAircraft } from '../lib/apiClient';
 import { useApp } from './AppContext';
-import { predict, Plane, PlanePrediction } from '../lib/aircraft';
+import { predict, turnRate, wrapDeg, Plane, PlanePrediction } from '../lib/aircraft';
 
 interface Ctx {
   watching: boolean;
@@ -25,6 +25,68 @@ export const RADAR_KM = 80;
 export const POLL_MS = 45_000;
 /** Dados mais antigos do que isto deixam de servir para prever passagens. */
 export const STALE_MS = 180_000;
+
+// ── Ingestão (P3 + P4) ────────────────────────────────────────────────────────
+// Histórico por avião: posições distintas (p/ turnRate), mudanças rumo/vr (p/ manobra)
+// e o posTime mais antigo visto para o mesmo fix. Vive fora do React (só leitura/escrita
+// dentro do poll).
+interface Hist {
+  posTime: number; lat: number; lon: number; altM: number; lastSeen: number;
+  fixes: { t: number; track: number }[];
+  changes: { track: number; vr: number }[];
+}
+const history = new Map<string, Hist>();
+
+/**
+ * Idade do relatório no relógio DO NOSO cliente. O parse já usa o `now` do feed (clock
+ * do agregador), por isso falta só o desvio relógio feed↔nós: o mínimo de
+ * (nossa hora − hora do feed) nos últimos 10 min ≈ desvio + latência mínima. Latência só
+ * pode fazer a correção parecer mais nova, corrigir para o lado velho é seguro.
+ * Clamp ±: −0,3 s (relógios iguais) a 5 s (nunca empurra a posição para a frente).
+ */
+let minSkew = Number.POSITIVE_INFINITY;
+let minSkewAt = 0;
+function feedSkewS(feedTimeS: number, arrivalMs: number): number {
+  if (arrivalMs - minSkewAt > 600_000) { minSkew = Number.POSITIVE_INFINITY; minSkewAt = arrivalMs; }
+  const d = arrivalMs - feedTimeS * 1000;
+  if (d < minSkew) { minSkew = d; minSkewAt = arrivalMs; }
+  return Math.min(Math.max(minSkew, -300), 5000) / 1000;
+}
+
+/** Aplica P3 (curva/manobra) e P4 (fix mais antigo + desvio de relógio) a cada poll. */
+function ingest(incoming: Plane[], arrivalMs: number, feedTimeS: number): Plane[] {
+  const skewS = feedSkewS(feedTimeS, arrivalMs);
+  for (const [k, h] of history) if (arrivalMs - h.lastSeen > 300_000) history.delete(k);
+  return incoming.map((f) => {
+    let h = history.get(f.icao24);
+    if (!h) {
+      h = { posTime: f.posTime, lat: f.lat, lon: f.lon, altM: f.altM, lastSeen: arrivalMs, fixes: [], changes: [] };
+      history.set(f.icao24, h);
+    }
+    const sameFix = h.lat === f.lat && h.lon === f.lon && h.altM === f.altM;
+    // P4: o mesmo fix re-reportado — a latência só o pode fazer parecer mais novo;
+    // fica a estimativa mais antiga (a posTime do feed, sem o desvio, para as comparações).
+    const rawPos = sameFix ? Math.min(h.posTime, f.posTime) : f.posTime;
+    const tMs = rawPos * 1000;
+    if (!sameFix && (h.fixes.length === 0 || tMs - h.fixes[h.fixes.length - 1].t > 200)) {
+      h.fixes.push({ t: tMs, track: f.track });
+      while (h.fixes.length > 5 || tMs - h.fixes[0].t > 12_000) h.fixes.shift();
+    }
+    const lastCh = h.changes[h.changes.length - 1];
+    if (!lastCh || lastCh.track !== f.track || lastCh.vr !== f.vrate) {
+      h.changes.push({ track: f.track, vr: f.vrate });
+      if (h.changes.length > 4) h.changes.shift();
+    }
+    // P3: manobra = rumo mudou >4° ou vr mudou >3 m/s entre relatórios recentes
+    let maneuvering = false;
+    for (let i = 1; i < h.changes.length; i++) {
+      if (Math.abs(wrapDeg(h.changes[i].track - h.changes[i - 1].track)) > 4 ||
+        Math.abs(h.changes[i].vr - h.changes[i - 1].vr) > 3) maneuvering = true;
+    }
+    Object.assign(h, { posTime: rawPos, lat: f.lat, lon: f.lon, altM: f.altM, lastSeen: arrivalMs });
+    return { ...f, posTime: rawPos + skewS, turn: turnRate(h.fixes), maneuvering };
+  });
+}
 
 // Quando o saldo do adsb.lol aperta, o radar em direto abranda por si — para deixar mais pedidos para a
 // recolha agendada e para os outros observadores — em vez de continuar ao ritmo normal até rebentar.
@@ -69,7 +131,7 @@ export function AircraftProvider({ children }: { children: ReactNode }) {
         if (!alive) return;
         remaining = r.remaining ?? null;
         setMeta({ source: r.source, remaining: r.remaining ?? null, resetAt: r.resetAt ?? null });
-        setPlanes(r.planes); setLast(Date.now()); recordPlanes(r.planes);
+        setPlanes(ingest(r.planes, Date.now(), r.time)); setLast(Date.now()); recordPlanes(r.planes);
         setError(null); failures = 0;
       } catch {
         failures++;
@@ -109,10 +171,10 @@ export function AircraftProvider({ children }: { children: ReactNode }) {
   const predictions = useMemo(() => {
     if (!watching || paused || (lastUpdate !== null && now - lastUpdate > STALE_MS)) return [];
     return planes
-      .map((p) => predict(p, home, target, settings.marginDegrees, now, settings.maxTravelKm, settings.aircraftOffsetPercent / 100))
+      .map((p) => predict(p, home, target, now, settings.maxTravelKm, settings.aircraftOffsetPercent / 100))
       .filter((x): x is PlanePrediction => !!x && (x.closest > now - 3000 || x.alternatives.length > 0))
       .sort((a, b) => (a.alternatives[0]?.t ?? a.closest) - (b.alternatives[0]?.t ?? b.closest));
-  }, [planes, home, target, settings.marginDegrees, settings.maxTravelKm, settings.aircraftOffsetPercent, now, watching, paused, lastUpdate]);
+  }, [planes, home, target, settings.maxTravelKm, settings.aircraftOffsetPercent, now, watching, paused, lastUpdate]);
 
   return (
     <AircraftCtx.Provider value={{ watching, setWatching, planes, predictions, lastUpdate, error, paused, outOfBudget, ...meta }}>

@@ -102,10 +102,21 @@ vs. 0,173/0,865/1,730/3,460 km pela fórmula plana (diferença ≈1,4 %, curvatu
 altitude `h` no local calculado vê o avião exatamente no centro do disco (0,0000°), enquanto o mesmo local
 calculado ignorando a altitude erraria o disco por 2,7°.
 
+**Refracção atmosférica (P2, dez 2026):** as posições do Sol/Lua são **aparentes** — elevação geométrica +
+refracção total (`Astronomy.Refraction`, Saemundsson/Meeus: ≈9,7′ a 5°, 5,4′ a 10°, 1,7′ a 30°). Avião e ISS
+só recebem a fracção da refracção do ar por baixo deles (`refrShare`, refractividade exponencial, escala
+8 km: 6 % a 1 km, 17 % a 3 km, 43 % a 10 km). Tratar ambos igual ("a refracção cancela-se") estava errado:
+a diferença é 0,05° a 10° de elevação e 0,13° a 3°, o que atrasava trânsitos baixos em 1–3 s. Os locais
+alternativos e as faixas abaixo/acima inclinam-se pela mesma diferencial. Modelo validado em campo por
+Deliaz/plane-transit; ver `verify/COMPARE.md` (P2) e a secção S15 de `verify/transitCheck.ts`.
+
 **Limitações assumidas:**
 - Os locais alternativos sugeridos assumem **a mesma altitude** do teu ponto; o terreno real noutro sítio pode ser
   diferente (um valor por local exigiria uma API de elevação por ponto).
-- A altitude introduzida é tratada como acima do elipsoide ≈ nível do mar; a ondulação do geoide em Portugal
-  (~50 m) é ignorada (≈ 0,09 km de erro no solo a 30° de elevação).
+- ~~A altitude é tratada como acima do elipsoide~~ **Resolvido (P1, dez 2026):** `LatLon.alt` é acima do
+  nível do mar e é convertida para o elipsoide com o geoide EGM96 (`src/lib/geoid.ts`, grelha pública 3°:
+  ≈ +53 m em Lisboa, +55 m no Porto, +47 m no Faro). O `alt_baro` do ADS-B recebe a mesma correção; o
+  `alt_geom` (GNSS, já elipsoidal) é preferido quando existe. Antes disto, um avião com `alt_geom` a 20 km
+  era desenhado ~0,15° (≈ meio raio do disco) demasiado alto. Ver `verify/COMPARE.md` (P1).
 - A depressão do horizonte (horizonte visível abaixo da horizontal) **não** é aplicada aos trânsitos: depende da
   altura acima do terreno envolvente, que não é conhecida, e não altera a geometria do alinhamento.
