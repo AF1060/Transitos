@@ -77,8 +77,9 @@
     --sidebar-ring: 36 96% 56%;
     /* Altura do badge "Powered by Netlify" (iframe do edge, canto inferior direito,
        projetos Free novos): reserva de espaço do menu inferior — ver Layout.tsx.
-       Se o badge for desligado no dashboard, pôr 0px. */
-    --netlify-badge-h: 60px;
+       Desligado no dashboard em 2026-12-11 (Project configuration → General →
+       Powered by Netlify badge → Off) → 0px; se voltar, repôr ~60px. */
+    --netlify-badge-h: 0px;
   }
 }
 @layer base {
