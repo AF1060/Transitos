@@ -184,13 +184,13 @@ A Netlify injeta um iframe fixo ("Powered by Netlify", canto inferior direito) e
 projetos Free **criados depois de 19 ago 2026** — inclui este. No telemóvel cobria o
 menu inferior e impedia cliques. Medidas:
 
-1. **Desligar oficialmente** (se o plano permitir): Netlify → projeto →
+1. **Desligar oficialmente** (funcionou neste projeto,2026-12-11): Netlify → projeto →
    **Project configuration → General → Powered by Netlify badge → Off** — efeito na
    próxima petição, sem redeploy.
-2. **Layout que respeita o badge** (enquanto estiver ligado): `--netlify-badge-h`
-   (60 px) em `src/index.css` reserva espaço e o menu inferior em `Layout.tsx` flutua
-   acima do badge; `#nl-badge-frame { z-index: 20 }` mantém diálogos e menu por cima
-   dele. Se desligares o badge no dashboard, baixa a variável para `0px`.
+2. **Layout que respeita o badge** (rede de caso volte): `--netlify-badge-h` em
+   `src/index.css` (hoje **0px**; era60 px enquanto o badge esteve ligado) reserva
+   espaço e o menu inferior em `Layout.tsx` flutua acima do badge;
+   `#nl-badge-frame { z-index: 20 }` mantém diálogos e menu por cima dele.
 
 ## O que resta a fazer
 
