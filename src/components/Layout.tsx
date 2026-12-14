@@ -17,7 +17,7 @@ export default function Layout() {
   const { target, setTarget } = useApp();
   const { watching } = useAircraft();
   return (
-    <div className="min-h-screen bg-background pb-20 md:pb-0">
+    <div className="min-h-screen bg-background pb-[calc(5rem_+_var(--netlify-badge-h))] md:pb-0">
       <header className="sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
           <div className="flex items-center gap-2">
@@ -42,7 +42,8 @@ export default function Layout() {
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-4 py-6"><Outlet /></main>
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-border bg-background/95 backdrop-blur md:hidden">
+      {/* Menu inferior flutua acima do badge "Powered by Netlify" (--netlify-badge-h). */}
+      <nav className="fixed inset-x-0 bottom-[var(--netlify-badge-h)] z-30 grid grid-cols-6 border-t border-border bg-background/95 backdrop-blur md:hidden">
         {NAV.map((n) => (
           <NavLink key={n.to} to={n.to} end className={({ isActive }) => cn('flex flex-col items-center gap-0.5 py-2 text-[11px]',isActive?'text-primary':'text-muted-foreground')}>
             <n.icon className="h-5 w-5" />{n.label}
