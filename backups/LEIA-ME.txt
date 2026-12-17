@@ -1,0 +1,16 @@
+Trânsitos — snapshot da versão estável
+=====================================
+Data: 2026-12-17
+Commit: 102207a (branch arena/7158b987-transitos)
+Nota: todo o trabalho também está em main via PRs #3–#13; este zip é a
+cópia de segurança adicional contra perdas de ficheiros no ambiente.
+
+Conteúdo: árvore de trabalho completa (código-fonte, public/ com favicons
+e imagens do Visor, verify/ com os harnesses, migrations SQL, README).
+Excluído: node_modules, dist, .git (tudo regenerável).
+
+Restaurar noutro sítio:
+  unzip transitos-estavel-2026-12-17.zip -d transitos-estavel
+  cd transitos-estavel && npm ci && npm run build
+  (as variáveis de ambiente vivem no Netlify e a base de dados na Neon —
+  nada disto está, nem deve estar, no zip)
