@@ -1,13 +1,14 @@
 Trânsitos — snapshot da versão estável
 =====================================
-Data: 2026-12-17
-Commit: 102207a (branch arena/7158b987-transitos)
-Nota: todo o trabalho também está em main via PRs #3–#13; este zip é a
-cópia de segurança adicional contra perdas de ficheiros no ambiente.
+Data: 2026-12-17 (estado limpo, pós-remoção da cópia obsoleta transitos/)
+Branch: arena/7158b987-transitos (todo o trabalho também está em main via PRs)
 
-Conteúdo: árvore de trabalho completa (código-fonte, public/ com favicons
-e imagens do Visor, verify/ com os harnesses, migrations SQL, README).
-Excluído: node_modules, dist, .git (tudo regenerável).
+Conteúdo: árvore de trabalho completa e funcional (código-fonte, public/
+com favicons e imagens do Visor, verify/ com os harnesses, migrations SQL,
+README). Excluído: node_modules, dist, .git (tudo regenerável).
+Nota: a pasta transitos/ (cópia antiga do upload original do repositório,
+74 ficheiros obsoletos) foi removida do repositório — este zip já não a
+inclui.
 
 Restaurar noutro sítio:
   unzip transitos-estavel-2026-12-17.zip -d transitos-estavel
