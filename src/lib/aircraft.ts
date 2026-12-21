@@ -1,7 +1,7 @@
 import { bodyTopo, bodyEcefKm, Target, bodyLiftDeg, planeLiftDeg, liftEnu } from './astro';
 import { DEG, LatLon, destination, geodeticToEcef, obsEcef, obsHeightKm, ecefToGeodetic, enuVec, azElFromEnu, skyOffset, len, haversineKm, bearingDeg, rayEarth, norm, sub } from './geo';
 import type { SkyPoint } from './iss';
-import { offsetBand, OffsetBand, OFFSET_FRAC } from './offset';
+import { offsetBand, OffsetBand, OFFSET_FRAC, tiltByEl } from './offset';
 
 export interface Plane {
   icao24: string; callsign: string; country: string; posTime: number;
@@ -60,7 +60,7 @@ export function centerSites(p: Plane, home: LatLon, target: Target, now: number,
   const hKm = obsHeightKm(home); // chão à altitude do observador (elipsoide, via geoide EGM96)
   for (let t = now; t <= now + horizonS * 1000; t += 1000) {
     const pos = planeAt(p, t);
-    if (pos.altKm < 0.05) continue;
+    if (pos.altKm - hKm < 0.05) continue; // <50 m acima do observador: sem LOS para o chão
     const pe = geodeticToEcef(pos.lat, pos.lon, pos.altKm);
     const d0 = norm(sub(pe, bodyEcefKm(target, new Date(t))));
     const G0 = rayEarth(pe, d0, hKm);
@@ -75,7 +75,9 @@ export function centerSites(p: Plane, home: LatLon, target: Target, now: number,
     let G = G0;
     if (delta > 1e-9) {
       const up = norm(geodeticToEcef(g0.lat, g0.lon, 0));
-      const d = norm([d0[0] - delta * up[0], d0[1] - delta * up[1], d0[2] - delta * up[2]]);
+      // Rotação EXATA de δ no plano (w, up): d0 − δ·up só mudava a elevação por δ·cos(el)
+      // (faltava 1/cos(el)) — residual de ~0,002° a elevações médias.
+      const d = tiltByEl(d0, up, -delta);
       G = rayEarth(pe, d, hKm) ?? G0;
     }
     const g = ecefToGeodetic(G);
@@ -93,7 +95,7 @@ function pickAlternatives(sites: AltSite[], n = 4): AltSite[] {
   return chosen;
 }
 function withBand(p: Plane, home: LatLon, target: Target, sites: AltSite[], frac: number): AltSite[] {
-  const up = norm(geodeticToEcef(home.lat, home.lon, 0));
+  const homeUp = norm(geodeticToEcef(home.lat, home.lon, 0));
   const hKm = obsHeightKm(home);
   return sites.map((a) => {
     const p0 = planeAt(p, a.t), p1 = planeAt(p, a.t + 1000);
@@ -106,8 +108,10 @@ function withBand(p: Plane, home: LatLon, target: Target, sites: AltSite[], frac
     const be = bodyEcefKm(target, date);
     const G0 = rayEarth(e0, norm(sub(e0, be)), hKm);
     let delta = 0;
+    let up = homeUp;
     if (G0) {
       const g0 = ecefToGeodetic(G0);
+      up = norm(geodeticToEcef(g0.lat, g0.lon, 0)); // up local no ponto de solo da LOS
       const elL = azElFromEnu(enuVec({ lat: g0.lat, lon: g0.lon }, G0, e0)).el;
       delta = (bodyLiftDeg(elL) - planeLiftDeg(elL, (p0.altKm - hKm) * 1000)) * DEG;
     }
@@ -136,11 +140,14 @@ export function planeAt(p: Plane, t: number): LatLon & { altKm: number } {
 }
 export function planeOffset(p: Plane, t: number, home: LatLon, target: Target) {
   const oe = obsEcef(home); // observador à sua altitude (home.alt, m, + geoide EGM96)
+  const hKm = obsHeightKm(home);
   const pos = planeAt(p, t);
   const vGeo = enuVec(home, oe, geodeticToEcef(pos.lat, pos.lon, pos.altKm));
-  // Avião APARENTE: só a fracção da refracção do ar abaixo dele (dh = altura acima do obs., m)
+  // Avião APARENTE: só a fracção da refracção do ar abaixo dele. dh = altura elipsoidal
+  // do avião menos a do observador (m) — vGeo[2] (componente Up da ENU) subestima com a
+  // curvatura (a 2°, 6,9 km em vez de 10 → share 0,33 em vez de 0,43: ~1,7′ de erro).
   const elGeo = azElFromEnu(vGeo).el;
-  const v = liftEnu(vGeo, planeLiftDeg(elGeo, vGeo[2] * 1000));
+  const v = liftEnu(vGeo, planeLiftDeg(elGeo, (pos.altKm - hKm) * 1000));
   const body = bodyTopo(target, new Date(t), home); // corpo já aparente (refracção total)
   return { ...skyOffset(body.enu, v), range: len(v), body };
 }

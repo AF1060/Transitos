@@ -12,12 +12,13 @@ function lisbonParts(d: Date) {
 }
 
 /** O avião pode alinhar com o corpo a partir de um ponto a menos de RADIUS km de casa, nos próximos ±150 s? */
-function relevant(p: RawPlane, home: LatLon, up: { body: Target; az: number; el: number }[]) {
+function relevant(p: RawPlane, home: LatLon, up: { body: Target; az: number; el: number; elGeo: number }[]) {
   for (const b of up) {
     const back = (b.az + 180) % 360;
     const hAbove = p.altM - obsHeightKm(home) * 1000; // altura do avião ACIMA do observador (elipsoide)
     if (hAbove <= 0) continue;
-    const d = hAbove / 1000 / Math.tan(b.el * DEG);
+    if (b.elGeo <= 0.1) continue;
+    const d = hAbove / 1000 / Math.tan(b.elGeo * DEG); // elevação geométrica (b.el tem refracção)
     if (d > 300) continue;
     for (let s = -150; s <= 150; s += 15) {
       const pt = destination(p, p.track, (p.velocity * s) / 1000);
