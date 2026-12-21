@@ -3,7 +3,7 @@ import { DEG, Vec, LatLon, obsEcef, enuVec, azElFromEnu, len } from './geo';
 
 export type Target = 'Sol' | 'Lua';
 const AU_KM = 149597870.7;
-const RADIUS_KM: Record<Target, number> = { Sol: 696000, Lua: 1737.4 };
+const RADIUS_KM: Record<Target, number> = { Sol: 695700, Lua: 1737.4 }; // Sol: nominal IAU (696000 era ~0,00013° maior)
 const bodyOf = (t: Target) => (t === 'Sol' ? Astronomy.Body.Sun : Astronomy.Body.Moon);
 
 const STEP = 300_000;

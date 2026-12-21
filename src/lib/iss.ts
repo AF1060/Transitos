@@ -1,3 +1,4 @@
+import * as Astronomy from 'astronomy-engine';
 import * as satellite from 'satellite.js';
 import { bodyEcefKm, bodyTopo, Target, bodyLiftDeg, planeLiftDeg, liftEnu } from './astro';
 import { DEG, Vec, LatLon, sub, norm, dot, rayEarth, segDist, geodeticToEcef, obsEcef, obsHeightKm, ecefToGeodetic, enuVec, azElFromEnu, skyOffset, len, haversineKm, bearingDeg } from './geo';
@@ -7,7 +8,9 @@ export const makeSat = (l1: string, l2: string) => satellite.twoline2satrec(l1, 
 export function issEcef(sat: SatRec, date: Date): Vec | null {
   const pv = satellite.propagate(sat, date);
   if (!pv.position || typeof pv.position === 'boolean') return null;
-  const e = satellite.eciToEcf(pv.position, satellite.gstime(date));
+  // GAST, não GMST: alinha com bodyEcefKm (SiderealTime×15×DEG) — mesma razão já
+  // documentada em astro.ts; antes o ISS ficava ~0,003° (≈5 ms de trânsito) deslocado.
+  const e = satellite.eciToEcf(pv.position, Astronomy.SiderealTime(date) * 15 * DEG);
   return [e.x, e.y, e.z];
 }
 export interface SkyPoint { t: number; x: number; y: number }
