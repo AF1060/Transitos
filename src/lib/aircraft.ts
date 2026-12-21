@@ -124,7 +124,10 @@ export function planeAt(p: Plane, t: number): LatLon & { altKm: number } {
     // Curva: arco de rumo constante durante TURN.holdS s, depois reto com o rumo
     // atingido — integração plana local (deslocamentos de ~3 km; erro ≪ 1 m na esfera).
     const w = p.turn * DEG, h0 = p.track * DEG;
-    const onArc = Math.min(dt, TURN.holdS), h1 = h0 + w * onArc, after = dt - onArc;
+    // dt < 0 (traços retroativos, t < posTime) não pode entrar no arco: sem clamp, onArc
+    // negativo dava marcha-atrás em curva → espiral de 360°. Em dt < 0, onArc = 0 e o
+    // avião segue reto com o rumo inicial, como no caso sem manobra.
+    const onArc = Math.max(0, Math.min(dt, TURN.holdS)), h1 = h0 + w * onArc, after = dt - onArc;
     const dN = (p.velocity * ((Math.sin(h1) - Math.sin(h0)) / w + Math.cos(h1) * after)) / 1000;
     const dE = (p.velocity * ((Math.cos(h0) - Math.cos(h1)) / w + Math.sin(h1) * after)) / 1000;
     pos = destination(p, (Math.atan2(dE, dN) / DEG + 360) % 360, Math.hypot(dN, dE));
@@ -145,12 +148,15 @@ export function planeOffset(p: Plane, t: number, home: LatLon, target: Target) {
  * Incerteza da posição projetada (P5, modelo de plane-transit): 60 m de ruído ADS-B
  * + 0,3 m por m/s de velocidade (erro de rumo/velocidade) + growth·(idade + antecedência)
  * em metros — growth 3 m/s em voo reto, 25 m/s em manobra. Convertida para ângulo sobre
- * a distância ao alvo. `errS` mantém a heurística de tempo (1 + 0,03·dt).
+ * a distância ao alvo. `errS` = errM / velocidade (piso 10 m/s) — a antiga heurística
+ * (1 + 0,03·dt) ignorava idade e manobra: fix de 55 s em manobra dava ±1 s em vez dos ±7 s
+ * reais. `dtS` negativo (amostra ligeiramente no passado) é clampado a 0.
  */
 export const errorModel = (dtS: number, v: number, rangeKm: number, ageS = 0, maneuvering = false) => {
   const growth = maneuvering ? 25 : 3;
-  const errM = 60 + v * 0.3 + growth * Math.max(0, ageS + dtS);
-  return { errDeg: (Math.atan2(errM / 1000, Math.max(rangeKm, 0.05)) * 180) / Math.PI, errS: 1 + 0.03 * dtS };
+  const dts = Math.max(0, dtS);
+  const errM = 60 + v * 0.3 + growth * Math.max(0, ageS + dts);
+  return { errDeg: (Math.atan2(errM / 1000, Math.max(rangeKm, 0.05)) * 180) / Math.PI, errS: errM / Math.max(v, 10) };
 };
 export function predict(p: Plane, home: LatLon, target: Target, now: number, maxKm = 30, offsetFrac = OFFSET_FRAC, horizonS = 600): PlanePrediction | null {
   // P4: uma correção velha demais extrapolada a 250 m/s é ficção — mostra-se o avião,
@@ -158,15 +164,21 @@ export function predict(p: Plane, home: LatLon, target: Target, now: number, max
   const ageS = (now - p.posTime * 1000) / 1000;
   if (ageS > FIX_AGE_MAX_S) return null;
   const body0 = bodyTopo(target, new Date(now), home);
-  if (body0.el < 0) return null;
+  const bodyEnd = bodyTopo(target, new Date(now + horizonS * 1000), home);
+  // Só desiste se o corpo está baixo AGORA e também no fim da janela: um corpo que nasce
+  // ou mergulha dentro dos próximos minutos continua a ser considerado (antes checkava-se
+  // só `now`, suprimindo trânsitos que começavam em minutos sem razão).
+  if (body0.el < 0 && bodyEnd.el < 0) return null;
   let best = { sep: Infinity, t: now };
   for (let t = now; t <= now + horizonS * 1000; t += 1000) {
     const s = planeOffset(p, t, home, target);
+    if (s.body.el < 0) continue; // corpo abaixo do horizonte nesse instante não serve
     if (s.sep < best.sep) best = { sep: s.sep, t };
   }
   const coarseT = best.t, tMax = now + horizonS * 1000;
   for (let t = Math.max(now, coarseT - 1000); t <= Math.min(tMax, coarseT + 1000); t += 50) {
     const s = planeOffset(p, t, home, target);
+    if (s.body.el < 0) continue;
     if (s.sep < best.sep) best = { sep: s.sep, t };
   }
   // Vértice sub-grade: sep(t) é suave perto do mínimo → parábola pelas 3 amostras (±50 ms)
@@ -194,6 +206,7 @@ export function predict(p: Plane, home: LatLon, target: Target, now: number, max
   for (let t = best.t - 120_000; t <= best.t + 120_000; t += 50) {
     if (t < now - 5000) continue;
     const s = planeOffset(p, t, home, target);
+    if (s.body.el < 0) continue;
     if (s.sep <= r + errFor(t, s.range).errDeg && marginEntry === null) marginEntry = t;
     if (s.sep <= r) { if (entry === null) entry = t; exit = t; }
   }
@@ -215,6 +228,27 @@ export function predict(p: Plane, home: LatLon, target: Target, now: number, max
   if (exit !== null) {
     const next = exit + 50;
     if (sepMinusR(next) > 0) exit = refine(exit, next);
+  }
+  // Cruzamento mais curto que a grelha de 50 ms (avião perto e rápido: o disco solar inteiro
+  // passa em ~56 ms) ou amostra do mínimo fora do disco por arredondamento: a grelha devolve
+  // entry=exit ou null mesmo com confiança alta ("não passa aqui"). Parte do próprio mínimo
+  // e bissecta para fora até sair do disco — entradas e duração reais.
+  if (best.sep <= r && (entry === null || entry === exit)) {
+    const outward = (dir: number): number | null => {
+      let inside = best.t;
+      for (let w = 50; w <= 120_000; w += 50) {
+        const tt = best.t + dir * w;
+        if (tt < now - 5000) break;
+        if (sepMinusR(tt) > 0) return refine(inside, tt);
+        inside = tt;
+      }
+      return null;
+    };
+    const e = outward(-1), x = outward(1);
+    if (e !== null) entry = e;
+    if (x !== null) exit = x;
+    if (entry === null) entry = best.t;
+    if (exit === null) exit = best.t;
   }
   const confidence = best.sep + errDeg <= r ? 'alta' : best.sep <= r + errDeg ? 'média' : 'baixa';
   const trust: PlanePrediction['trust'] = ageS < 6 ? 'alta' : ageS < 15 ? 'média' : 'baixa';

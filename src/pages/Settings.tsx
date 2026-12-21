@@ -12,6 +12,7 @@ import { useApp, Settings } from '../context/AppContext';
 import { fieldOfView, SENSORS } from '../lib/astro';
 import { alertChime, beep, notify, requestAlarmPermissions, speak } from '../lib/alarm';
 import { fmtNum } from '../lib/format';
+import { geoidAt } from '../lib/geoid';
 
 const Card = ({ title, children }: { title: string; children: React.ReactNode }) => (
   <section className="space-y-4 rounded-xl border border-border bg-card p-5"><h2 className="font-semibold">{title}</h2>{children}</section>
@@ -52,7 +53,11 @@ export default function SettingsPage() {
       (pos) => {
         const a = pos.coords.altitude;
         if (a === null || !Number.isFinite(a)) { toast.warning('O GPS não devolveu altitude — introduza-a manualmente'); return; }
-        set({ observerAltitudeM: Math.round(a) }); toast.success(`Altitude do GPS: ${Math.round(a)} m (precisão típica ±20–50 m)`);
+        // W3C Geolocation: `altitude` é altura sobre o ELIPSOIDE WGS84, não MSL — a app guarda
+        // MSL e `obsHeightKm` soma o geoide EGM96; sem converter aqui o geoide entrava DUAS vezes
+        // (+53 m em Lisboa → avião ~0,3° baixo a 10 km: erro P1 outra vez, do lado oposto).
+        const aMsl = a - geoidAt(pos.coords.latitude, pos.coords.longitude);
+        set({ observerAltitudeM: Math.round(aMsl) }); toast.success(`Altitude do GPS: ${Math.round(aMsl)} m acima do nível do mar (WGS84→MSL, precisão ±20–50 m)`);
       },
       () => toast.error('Não foi possível obter a altitude do GPS'),
       { enableHighAccuracy: true, timeout: 15000 },

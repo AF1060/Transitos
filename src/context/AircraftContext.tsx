@@ -39,23 +39,25 @@ const history = new Map<string, Hist>();
 
 /**
  * Idade do relatório no relógio DO NOSO cliente. O parse já usa o `now` do feed (clock
- * do agregador), por isso falta só o desvio relógio feed↔nós: o mínimo de
- * (nossa hora − hora do feed) nos últimos 10 min ≈ desvio + latência mínima. Latência só
- * pode fazer a correção parecer mais nova, corrigir para o lado velho é seguro.
- * Clamp ±: −0,3 s (relógios iguais) a 5 s (nunca empurra a posição para a frente).
+ * do agregador), por isso falta só o desvio relógio feed↔nós. AMOSTRA SEM VIÉS DE LATÊNCIA:
+ * com tReq/tRes o instante do cliente correspondente ao `feedTime` é o ponto médio da
+ * ida-e-volta — antes, `arrival − feedTime` incluía sempre ≥ 1 latência e o mínimo empurrava
+ * a posição para a frente (uma primeira amostra lenta de cold start contaminava tudo até ao
+ * reset de 10 min). Janela rolante de 10 amostras: um poll lento nunca apaga uma boa
+ * estimativa. Clamp: −0,3 s a +5 s.
  */
-let minSkew = Number.POSITIVE_INFINITY;
-let minSkewAt = 0;
-function feedSkewS(feedTimeS: number, arrivalMs: number): number {
-  if (arrivalMs - minSkewAt > 600_000) { minSkew = Number.POSITIVE_INFINITY; minSkewAt = arrivalMs; }
-  const d = arrivalMs - feedTimeS * 1000;
-  if (d < minSkew) { minSkew = d; minSkewAt = arrivalMs; }
-  return Math.min(Math.max(minSkew, -300), 5000) / 1000;
+const skewSamples: number[] = [];
+function feedSkewS(feedTimeS: number, tReq: number, tRes: number): number {
+  skewSamples.push((tReq + tRes) / 2 - feedTimeS * 1000);
+  if (skewSamples.length > 10) skewSamples.shift();
+  const min = Math.min(...skewSamples);
+  return Math.min(Math.max(min, -300), 5000) / 1000;
 }
 
 /** Aplica P3 (curva/manobra) e P4 (fix mais antigo + desvio de relógio) a cada poll. */
-function ingest(incoming: Plane[], arrivalMs: number, feedTimeS: number): Plane[] {
-  const skewS = feedSkewS(feedTimeS, arrivalMs);
+function ingest(incoming: Plane[], tReq: number, tRes: number, feedTimeS: number): Plane[] {
+  const arrivalMs = tRes; // instante de chegada ao cliente (lastSeen/idade do fix)
+  const skewS = feedSkewS(feedTimeS, tReq, tRes);
   for (const [k, h] of history) if (arrivalMs - h.lastSeen > 300_000) history.delete(k);
   return incoming.map((f) => {
     let h = history.get(f.icao24);
@@ -128,10 +130,12 @@ export function AircraftProvider({ children }: { children: ReactNode }) {
       busy = true; lastFetch = Date.now();
       try {
         const r = await getAircraft({ lat: home.lat, lon: home.lon, radiusKm: RADAR_KM });
+        const tRes = Date.now();
         if (!alive) return;
         remaining = r.remaining ?? null;
         setMeta({ source: r.source, remaining: r.remaining ?? null, resetAt: r.resetAt ?? null });
-        setPlanes(ingest(r.planes, Date.now(), r.time)); setLast(Date.now()); recordPlanes(r.planes);
+        // lastFetch = tReq (instante do pedido, marcado antes do fetch) → skew ponto médio.
+        setPlanes(ingest(r.planes, lastFetch, tRes, r.time)); setLast(tRes); recordPlanes(r.planes);
         setError(null); failures = 0;
       } catch {
         failures++;
