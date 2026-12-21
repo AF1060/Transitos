@@ -103,10 +103,13 @@ export function moonInfo(date: Date) {
   return { illum, angle, name };
 }
 
-export function riseSet(target: Target, date: Date, obs: LatLon) {
+export function riseSet(target: Target, date: Date, obs: LatLon, fromNow = false) {
   const o = new Astronomy.Observer(obs.lat, obs.lon, obs.alt ?? 0);
+  // fromNow = PRÓXIMO nascer/pôr a partir deste instante (SkyChart: às 23 h mostra o
+  // nascer de amanhã — antes, o nascer de hoje já passado era o único do resultado e
+  // ficava escondido). Sem fromNow, mantém a janela do dia local (cartão "agora").
   const start = new Date(date);
-  start.setHours(0, 0, 0, 0);
+  if (!fromNow) start.setHours(0, 0, 0, 0);
   const rise = Astronomy.SearchRiseSet(bodyOf(target), o, +1, start, 1);
   const set = Astronomy.SearchRiseSet(bodyOf(target), o, -1, start, 1);
   return { rise: rise?.date ?? null, set: set?.date ?? null };

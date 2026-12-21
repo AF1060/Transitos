@@ -13,7 +13,7 @@ function curve(target:Target,day:Date,home:LatLon){
   return segs.filter((s)=>s.length>1).map((s)=>s.join(' '));
 }
 export function visibility(target:Target,now:Date,home:LatLon){
-  const b=bodyTopo(target,now,home);const sun=target==='Sol'?b:bodyTopo('Sol',now,home);const rs=riseSet(target,now,home);
+  const b=bodyTopo(target,now,home);const sun=target==='Sol'?b:bodyTopo('Sol',now,home);const rs=riseSet(target,now,home,true); // próximo nascer/pôr (esconde o de amanhã antes)
   if(b.el<0)return{above:false,visible:false,text:`Abaixo do horizonte${rs.rise&&rs.rise>now?` · nasce às ${fmtHM(rs.rise)}`:''}`};
   const sets=rs.set&&rs.set>now?` · põe-se às ${fmtHM(rs.set)}`:'';
   if(target==='Sol')return{above:true,visible:true,text:`Acima do horizonte${sets}`};

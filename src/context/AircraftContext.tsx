@@ -33,7 +33,7 @@ export const STALE_MS = 180_000;
 interface Hist {
   posTime: number; lat: number; lon: number; altM: number; lastSeen: number;
   fixes: { t: number; track: number }[];
-  changes: { track: number; vr: number }[];
+  changes: { t: number; track: number; vr: number }[];
 }
 const history = new Map<string, Hist>();
 
@@ -76,9 +76,12 @@ function ingest(incoming: Plane[], tReq: number, tRes: number, feedTimeS: number
     }
     const lastCh = h.changes[h.changes.length - 1];
     if (!lastCh || lastCh.track !== f.track || lastCh.vr !== f.vrate) {
-      h.changes.push({ track: f.track, vr: f.vrate });
+      h.changes.push({ t: arrivalMs, track: f.track, vr: f.vrate });
       if (h.changes.length > 4) h.changes.shift();
     }
+    // Manobra vista há >90 s já não conta — a curva acabou. Sem isto a flag ficava presa
+    // até chegarem 4 relatórios novos distintos (~3 min a 45 s de poll).
+    while (h.changes.length && arrivalMs - h.changes[0].t > 90_000) h.changes.shift();
     // P3: manobra = rumo mudou >4° ou vr mudou >3 m/s entre relatórios recentes
     let maneuvering = false;
     for (let i = 1; i < h.changes.length; i++) {
@@ -177,7 +180,14 @@ export function AircraftProvider({ children }: { children: ReactNode }) {
     return planes
       .map((p) => predict(p, home, target, now, settings.maxTravelKm, settings.aircraftOffsetPercent / 100))
       .filter((x): x is PlanePrediction => !!x && (x.closest > now - 3000 || x.alternatives.length > 0))
-      .sort((a, b) => (a.alternatives[0]?.t ?? a.closest) - (b.alternatives[0]?.t ?? b.closest));
+      .sort((a, b) => {
+        // Trânsito AQUI (entry) primeiro: um cruzamento sobre casa não pode ficar abaixo
+        // de um sítio alternativo distante só porque esse é mais cedo.
+        if (a.entry !== null && b.entry !== null) return a.entry - b.entry;
+        if (a.entry !== null) return -1;
+        if (b.entry !== null) return 1;
+        return (a.alternatives[0]?.t ?? a.closest) - (b.alternatives[0]?.t ?? b.closest);
+      });
   }, [planes, home, target, settings.maxTravelKm, settings.aircraftOffsetPercent, now, watching, paused, lastUpdate]);
 
   return (
