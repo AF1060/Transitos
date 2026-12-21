@@ -4,7 +4,7 @@ import { useAircraft } from '../context/AircraftContext';
 import { planeOffset, PlanePrediction } from '../lib/aircraft';
 import { bodyTopo, moonInfo } from '../lib/astro';
 import { fmtNum } from '../lib/format';
-import { DEG } from '../lib/geo';
+import { DEG, skyOffset } from '../lib/geo';
 import { cn } from '../lib/utils';
 
 const ZOOMS = [2, 5, 15];
@@ -91,6 +91,13 @@ export default function Visor({ predictions, now }: { predictions: PlanePredicti
     return `M 0 ${-r} A ${r} ${r} 0 0 ${cSweep} 0 ${r} A ${rx} ${r} 0 0 ${eSweep} 0 ${-r} Z`;
   })();
 
+  // Terminador: o lado iluminado aponta para o Sol NO QUADRO (ângulo de posição Sol–Lua),
+  // não para a direita fixa — rodamos o path para alinhar +x com a direção do Sol.
+  const sunOff = moon ? skyOffset(body.enu, bodyTopo('Sol', new Date(now), home).enu) : null;
+  const phaseRot = sunOff && Math.abs(sunOff.x) + Math.abs(sunOff.y) > 1e-9
+    ? `rotate(${((Math.atan2(-sunOff.y, sunOff.x) * 180) / Math.PI).toFixed(1)})`
+    : undefined;
+
   // Próxima passagem pelo DISCO DESTE LOCAL (ou a decorrer)
   const next = predictions
     .filter((p) => p.entry !== null && p.entry + p.inDiscS * 1000 > now)
@@ -113,7 +120,7 @@ export default function Visor({ predictions, now }: { predictions: PlanePredicti
             preserveAspectRatio="xMidYMid slice"
             clipPath="url(#visor-disc)"
           />
-          {phaseD && <path d={phaseD} fill="#000" fillOpacity={0.98} clipPath="url(#visor-disc)" />}
+          {phaseD && <path d={phaseD} fill="#000" fillOpacity={0.98} clipPath="url(#visor-disc)" transform={phaseRot} />}
           <circle r={r} fill="none" stroke={visColor} strokeWidth={0.6}
             strokeDasharray={belowHorizon ? '2 2' : undefined} opacity={0.85} />
         </g>
@@ -138,16 +145,15 @@ export default function Visor({ predictions, now }: { predictions: PlanePredicti
           const color = isCross ? 'hsl(var(--primary))'
             : isNear ? 'hsl(var(--chart-4))'
             : 'hsl(var(--muted-foreground))';
-          const past = d.pts.filter((q) => q.t <= now);
-          const fut = d.pts.filter((q) => q.t > now);
-          let bi = 0;
-          for (let i = 1; i < d.pts.length; i++) {
-            if (Math.abs(d.pts[i].t - now) < Math.abs(d.pts[bi].t - now)) bi = i;
-          }
-          const gx = d.pts[bi].x * k;
-          const gy = -d.pts[bi].y * k;
-          const a = d.pts[Math.max(0, bi - 1)];
-          const b = d.pts[Math.min(d.pts.length - 1, bi + 1)];
+          // Ponto EXATO do agora (não a amostra de grade — dava saltos de 1 s/10 s no
+          // ícone) e junção dos traços: sem o ponto do agora ficava um vão entre past/fut.
+          const nowPt = { x: d.nowX, y: d.nowY, t: now };
+          const past = [...d.pts.filter((q) => q.t <= now), nowPt];
+          const fut = [nowPt, ...d.pts.filter((q) => q.t > now)];
+          const gx = d.nowX * k;
+          const gy = -d.nowY * k;
+          const a = past.length > 1 ? past[past.length - 2] : d.pts[0];
+          const b = fut.length > 1 ? fut[1] : d.pts[d.pts.length - 1];
           const ang = (Math.atan2(-(b.y - a.y), b.x - a.x) * 180) / Math.PI;
           const pe = pred?.entry ?? null;
           const countdown = pe !== null && pe > now ? ` · ${mmss(pe - now)}` : '';

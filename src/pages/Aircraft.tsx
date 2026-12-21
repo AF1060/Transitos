@@ -86,7 +86,7 @@ export default function Aircraft() {
               {view === 'visor' ? 'olhando para o disco · traços de ±90 s' : `${RADAR_KM} km à volta`}
             </span>
           </div>
-          {view === 'visor' ? <Visor predictions={predictions} now={now} /> : <RadarView predictions={predictions} />}
+          {view === 'visor' ? <Visor predictions={predictions} now={now} /> : <RadarView predictions={predictions} now={now} />}
         </div>
         <div className="space-y-3">
           <div className="text-sm font-medium">Vão passar frente {discName} (próx. 10 min, visto daqui ou de um local até {settings.maxTravelKm} km)</div>
@@ -149,11 +149,11 @@ export default function Aircraft() {
   );
 }
 
-function RadarView({ predictions }: { predictions: PlanePrediction[] }) {
+function RadarView({ predictions, now }: { predictions: PlanePrediction[]; now: number }) {
   const { home, target } = useApp();
   const { planes } = useAircraft();
   const { settings } = useApp();
-  const body = bodyTopo(target, new Date(), home);
+  const body = bodyTopo(target, new Date(now), home); // mesmo `now` do Visor (tick partilhado)
   const hotHere = new Set(predictions.filter((p) => p.entry !== null).map((p) => p.plane.icao24));
   const hotElsewhere = new Set(predictions.filter((p) => p.entry === null).map((p) => p.plane.icao24));
   const xy = (dist: number, brg: number) => [(dist / RADAR_KM) * Math.sin((brg * Math.PI) / 180) * 100, -(dist / RADAR_KM) * Math.cos((brg * Math.PI) / 180) * 100];
