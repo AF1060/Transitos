@@ -176,7 +176,7 @@ function s3() {
     const d = new Date(Date.UTC(2026, 5, 21, 12, 0, 0));
     const c = bodyTopo(t, d, HOME);
     const r = bodyTopoRef(t, d, HOME);
-    const rRef = Math.asin((t === 'Sol' ? 696000 : 1737.4) / r.distKm) / DEG;
+    const rRef = Math.asin((t === 'Sol' ? 695700 : 1737.4) / r.distKm) / DEG; // nominal IAU, igual ao RADIUS_KM da app
     line(`  ${t}: distância ${f4(c.distKm, 0)} km (ref ${f4(r.distKm, 0)} km) · ` +
       `raio ${f4(c.radiusDeg)}° (ref ${f4(rRef)}°) · diâmetro ${f4(c.diamDeg)}° · Δraio ${f4((c.radiusDeg - rRef) * 3600, 1)}″`);
   }

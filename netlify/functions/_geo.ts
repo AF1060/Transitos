@@ -81,7 +81,18 @@ export function skyOffset(bodyEnu: Vec, objEnu: Vec) {
   const o = norm(objEnu);
   const z: Vec = [0, 0, 1];
   const zb = dot(z, b);
-  const up = norm([z[0] - zb * b[0], z[1] - zb * b[1], z[2] - zb * b[2]]);
+  const uRaw: Vec = [z[0] - zb * b[0], z[1] - zb * b[1], z[2] - zb * b[2]];
+  const uLen = len(uRaw);
+  // Zenite exato: uRaw degenera e a normalização daria NaN — usa o eixo norte como
+  // referência (inalcançável em Portugal; protege lat ≤ 28,6°, onde o corpo pode passar
+  // pela vertical). Fora do caso degenerado, up = uRaw/|uRaw| é sempre unitário.
+  let up: Vec;
+  if (uLen < 1e-12) {
+    const nb = dot([0, 1, 0], b);
+    up = norm([-nb * b[0], 1 - nb * b[1], -nb * b[2]]);
+  } else {
+    up = [uRaw[0] / uLen, uRaw[1] / uLen, uRaw[2] / uLen];
+  }
   const right = cross(b, up);
   const ob = dot(o, b);
   const x = Math.atan2(dot(o, right), ob) / DEG;
