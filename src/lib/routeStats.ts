@@ -10,6 +10,18 @@ const SPAN_S = 150;
 const LISBON = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 function lisbonOffsetMs(ms: number) { const p = Object.fromEntries(LISBON.formatToParts(new Date(ms)).map((x) => [x.type, x.value])); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - Math.floor(ms / 1000) * 1000; }
 export function lisbonDayStart(d: Date) { const p = Object.fromEntries(LISBON.formatToParts(d).map((x) => [x.type, x.value])); const guess = Date.UTC(+p.year, +p.month - 1, +p.day); return guess - lisbonOffsetMs(guess - lisbonOffsetMs(guess)); }
+/**
+ * Minuto de parede (Europe/Lisbon) → instante UTC dentro do dia `dayStartMs`.
+ * `start + min·60000` só está certo com offset constante: nos dias de mudança de
+ * hora (29/03 e 25/10/2026) erra ±60 min para os minutos depois das 01:00 UTC.
+ * Duas iterações de offset resolvem (o offset depende do próprio instante).
+ */
+function lisbonWallToUtc(dayStartMs: number, minuteOfDay: number) {
+  const guess = dayStartMs + minuteOfDay * 60_000;
+  const baseOff = lisbonOffsetMs(dayStartMs);
+  const off = lisbonOffsetMs(guess + (baseOff - lisbonOffsetMs(guess)));
+  return guess + (baseOff - off);
+}
 export const WEEKDAYS_SHORT = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
 export function fmtMinute(m: number) { const t = ((Math.round(m) % 1440) + 1440) % 1440; return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; }
 const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
@@ -39,12 +51,14 @@ export function analyse(rows: SRow[], date: Date, home: LatLon, body: Target, mi
     for (const r of reps.values()) {
       const kT = Math.floor(r.minuteOfDay / 3);
       let b = topo.get(kT);
-      if (!b) { b = bodyTopo(body, new Date(start + kT * 3 * 60_000), home); topo.set(kT, b); }
-      if (b.el < minEl) continue;
+      if (!b) { b = bodyTopo(body, new Date(lisbonWallToUtc(start, kT * 3)), home); topo.set(kT, b); }
+      if (b.el < minEl || b.elGeo <= 0.1) continue;
       const back = (b.az + 180) % 360;
       const hAbove = r.altitudeM - obsHeightKm(home) * 1000; // altura do avião ACIMA do observador (elipsoide)
       if (hAbove <= 0) continue;
-      const d = hAbove / 1000 / Math.tan(b.el * DEG);
+      // Flat-earth: a distância ao alinhamento usa a elevação GEOMÉTRICA — b.el já inclui
+      // a refracção (~0,9% a 10°) e o filtro é puramente geométrico.
+      const d = hAbove / 1000 / Math.tan(b.elGeo * DEG);
       if (d > 300) continue;
       for (let s = -SPAN_S; s <= SPAN_S; s += STEP_S) {
         const pt = destination({ lat: r.latitude, lon: r.longitude }, r.track, (r.speed * s) / 1000);
@@ -77,7 +91,7 @@ export function bestZone(a: Analysis, home: LatLon, reach: number, body: Target)
   const radiusKm = Math.max(2, ...near.map((c) => haversineKm(centre, c))) + CELL / 2;
   const fm = new Map<string, CellFlight & { all: number[] }>();
   for (const c of near) for (const f of c.flights) { const e = fm.get(f.callsign); if (e) e.all.push(...f.minutes); else fm.set(f.callsign, { ...f, all: [...f.minutes] }); }
-  const flights: ZoneFlight[] = [...fm.values()].map((f) => { const minute = median(f.all); return { callsign: f.callsign, airline: f.airline, p: f.p, seen: f.seen, cover: f.cover, minute, el: bodyTopo(body, new Date(a.start + minute * 60_000), home).el }; }).sort((x, y) => x.minute - y.minute);
+  const flights: ZoneFlight[] = [...fm.values()].map((f) => { const minute = median(f.all); return { callsign: f.callsign, airline: f.airline, p: f.p, seen: f.seen, cover: f.cover, minute, el: bodyTopo(body, new Date(lisbonWallToUtc(a.start, minute)), home).el }; }).sort((x, y) => x.minute - y.minute);
   const hours = Array.from({ length: 24 }, (_, h) => union(flights.filter((f) => Math.floor(((f.minute % 1440) + 1440) % 1440 / 60) === h).map((f) => f.p)));
   return { ...centre, radiusKm, p: union(flights.map((f) => f.p)), distKm: haversineKm(home, centre), bearing: bearingDeg(home, centre), flights, hours };
 }

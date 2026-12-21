@@ -70,5 +70,14 @@ if (pred) {
   }
 }
 
+// ── S4: tiltByEl — rotação exata, não w + δ·up ────────────────────────────────
+// A45°, a versão antiga aplicava δ·cos(45°) = 0,707·δ (faltava 1/cos(el)).
+import { tiltByEl } from '../src/lib/offset';
+const w4 = norm([0, Math.cos(45 * DEG), Math.sin(45 * DEG)]); // el = 45°, para sul
+const up4 = norm([0, 0, 1]);
+const w4b = tiltByEl(w4, up4, 0.01 * DEG);
+const dEl = (Math.asin(w4b[2]) - Math.asin(w4[2])) / DEG;
+ok(Math.abs(dEl - 0.01) < 1e-6, `S4 tiltByEl el45°: Δ=${dEl.toFixed(6)}° (esperado 0,010000; w+δ·up daria 0,007071)`);
+
 console.log(fail === 0 ? '\nTODAS AS VERIFICAÇÕES OK' : `\n${fail} FALHAS`);
 process.exit(fail === 0 ? 0 : 1);

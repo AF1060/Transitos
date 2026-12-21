@@ -1,7 +1,7 @@
 import * as satellite from 'satellite.js';
 import { bodyEcefKm, bodyTopo, Target, bodyLiftDeg, planeLiftDeg, liftEnu } from './astro';
 import { DEG, Vec, LatLon, sub, norm, dot, rayEarth, segDist, geodeticToEcef, obsEcef, obsHeightKm, ecefToGeodetic, enuVec, azElFromEnu, skyOffset, len, haversineKm, bearingDeg } from './geo';
-import { offsetBand, OffsetBand } from './offset';
+import { offsetBand, OffsetBand, tiltByEl } from './offset';
 export type SatRec = satellite.SatRec;
 export const makeSat = (l1: string, l2: string) => satellite.twoline2satrec(l1, l2);
 export function issEcef(sat: SatRec, date: Date): Vec | null {
@@ -21,7 +21,10 @@ function sampleAt(sat: SatRec, target: Target, obs: LatLon, oe: Vec, t: number) 
   // aparentes: corpo com refracção total, ISS só com a fracção abaixo dela (~98 % a 400 km)
   const vb = liftEnu(vbGeo, bodyLiftDeg(azElFromEnu(vbGeo).el));
   const elI = azElFromEnu(viGeo).el;
-  const vi = liftEnu(viGeo, planeLiftDeg(elI, viGeo[2] * 1000)); // viGeo[2] = altura acima do obs. (km)
+  // dh em metros: altura elipsoidal da ISS menos a do observador. viGeo[2] (Up da ENU)
+  // subestima com a curvatura — a 2°, 74 km em vez de 415 → share 0,89 em vez de 0,98 (~1,5′).
+  const dh = (ecefToGeodetic(iss).h - obsHeightKm(obs)) * 1000;
+  const vi = liftEnu(viGeo, planeLiftDeg(elI, dh));
   return { ...skyOffset(vb, vi), range: len(vi) };
 }
 export function analyzeAt(sat: SatRec, target: Target, obs: LatLon, center: number, halfS = 20, stepS = 0.01): Analysis {
@@ -58,7 +61,7 @@ function centerGround(sat: SatRec, target: Target, date: Date, home: LatLon): Ve
   const delta = (bodyLiftDeg(elL) - planeLiftDeg(elL, dh)) * DEG;
   if (delta <= 1e-9) return G0;
   const up = norm(geodeticToEcef(g0.lat, g0.lon, 0));
-  const d = norm([d0[0] - delta * up[0], d0[1] - delta * up[1], d0[2] - delta * up[2]]);
+  const d = tiltByEl(d0, up, -delta); // rotação exata (d0 − δ·up perdia 1/cos(el))
   return rayEarth(iss, d, hKm) ?? G0;
 }
 export interface IssTransit { id: string; target: Target; center: number; site: LatLon; siteDistKm: number; siteBearing: number; atSite: Analysis; atHome: Analysis; siteOffset: 'centro' | 'abaixo' | 'acima'; band: OffsetBand | null; }
