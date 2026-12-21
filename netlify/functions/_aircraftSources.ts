@@ -13,19 +13,46 @@ export type { RawPlane };
 // bloqueio por IP que afetava o Zite (adsb.fi devolvendo 403) não aconteça aqui também. A FlyItalyADSB,
 // por usar uma chave dedicada por app em vez de depender do IP, é precisamente o que resolve isso de
 // forma robusta, independentemente da plataforma de hospedagem.
-let flyItalyPausedUntil = 0;
+// ── Pausas de fonte persistentes ──────────────────────────────────────────────
+// A memória do contentor morre a cada instância fria: uma pausa de 65 s escrita só
+// aqui não sobrevivia ao restart e o 429 voltava a ser batido na mesma. Guardamos numa
+// tabela mínima, criada à primeira pausa (CREATE TABLE IF NOT EXISTS); se a role não
+// tiver permissão de DDL ou a BD falhar, fica só a pausa em memória — o comportamento
+// antigo — e a cadeia de fontes nunca se quebra.
+const pauseMem = new Map<string, number>();
+let pauseLoaded = false;
+
+async function loadPauses(): Promise<void> {
+  if (pauseLoaded) return;
+  pauseLoaded = true; // mesmo em erro: não repetir a SELECT a cada chamada
+  try {
+    const rows = await db.sql`SELECT source, EXTRACT(EPOCH FROM paused_until) * 1000 AS until FROM source_pauses WHERE paused_until > NOW()`;
+    for (const r of rows) pauseMem.set(String(r.source), Number(r.until));
+  } catch { /* tabela ainda não existe (primeira pausa nunca ocorreu) */ }
+}
+
+async function pauseSource(source: string, ms: number): Promise<void> {
+  const until = Date.now() + ms;
+  if ((pauseMem.get(source) ?? 0) < until) pauseMem.set(source, until);
+  try {
+    await db.sql`CREATE TABLE IF NOT EXISTS source_pauses (source text PRIMARY KEY, paused_until timestamptz NOT NULL)`;
+    await db.sql`INSERT INTO source_pauses (source, paused_until) VALUES (${source}, ${new Date(until).toISOString()}) ON CONFLICT (source) DO UPDATE SET paused_until = EXCLUDED.paused_until`;
+  } catch { /* sem DDL/escrita: a pausa em memória já fica registada */ }
+}
+
+const isPaused = (source: string): boolean => (pauseMem.get(source) ?? 0) > Date.now();
 
 async function fromFlyItaly(lat: number, lon: number, radiusKm: number) {
   const key = process.env.FLYITALYADSB_API_KEY;
-  if (!key || Date.now() < flyItalyPausedUntil) return null;
+  if (!key || isPaused('flyitalyadsb')) return null;
   const km = Math.min(400, Math.round(radiusKm));
   const res = await fetchTimeout(
     `https://api.flyitalyadsb.com/v2/lat/${lat.toFixed(4)}/lon/${lon.toFixed(4)}/dist/${km}`,
     8000,
     { 'X-Api-Key': key },
   );
-  if (res.status === 429) { flyItalyPausedUntil = Date.now() + 65_000; return null; } // limite é por minuto
-  if (!res.ok) { flyItalyPausedUntil = Date.now() + 60_000; return null; } // chave inválida, serviço em baixo, etc.
+  if (res.status === 429) { await pauseSource('flyitalyadsb', 65_000); return null; } // limite é por minuto
+  if (!res.ok) { await pauseSource('flyitalyadsb', 60_000); return null; } // chave inválida, serviço em baixo, etc.
   return { ...parseTar1090(await res.json()), source: 'flyitalyadsb.com' };
 }
 
@@ -86,17 +113,15 @@ async function fromAdsbLol(lat: number, lon: number, radiusKm: number): Promise<
 // Última reserva: adsb.fi. Não publica cabeçalhos de limite. No Zite, a partir da rede de produção,
 // respondia 403 (bloqueio da Cloudflare a esse IP específico). Mantido como tentativa de baixo custo —
 // o IP de saída da Netlify é diferente, por isso vale a pena deixar esta tentativa correr e observar.
-let adsbFiPausedUntil = 0;
-
 async function fromAdsbFi(lat: number, lon: number, radiusKm: number) {
-  if (Date.now() < adsbFiPausedUntil) return null;
+  if (isPaused('adsbfi')) return null;
   const km = Math.min(450, Math.round(radiusKm));
   const res = await fetchTimeout(
     `https://opendata.adsb.fi/api/v2/lat/${lat.toFixed(4)}/lon/${lon.toFixed(4)}/dist/${km}`,
     8000,
     { 'User-Agent': 'Mozilla/5.0' },
   );
-  if (!res.ok) { adsbFiPausedUntil = Date.now() + 300_000; return null; }
+  if (!res.ok) { await pauseSource('adsbfi', 300_000); return null; }
   return { ...parseTar1090(await res.json()), source: 'adsb.fi' };
 }
 
@@ -111,6 +136,7 @@ export async function fetchPlanes(lat: number, lon: number, radiusKm: number): P
   // Cada fonte é isolada em try/catch: um 403 (IP partilhado da Netlify), um timeout ou uma
   // falha da BD na contabilidade NÃO podem matar a cadeia — a reserva seguinte tem de correr.
   // O erro real de cada fonte fica no log da função (console.warn) para diagnóstico.
+  await loadPauses(); // pausas persistidas por instâncias frias anteriores (1 SELECT, cached)
   let budget: Budget | undefined;
   try {
     const f = await fromFlyItaly(lat, lon, radiusKm);
