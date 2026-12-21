@@ -57,16 +57,33 @@ export async function collectOnce(dryRun = false) {
   const planes = fetched.planes
     .filter((p) => p.altM > 1500 && p.velocity > 60 && /^[A-Z]{3}\d/.test(p.callsign) && relevant(p, home, up));
 
+  // Dedup best-effort: o mesmo fix (icao24 + seen_at, instante do feed) pode já ter
+  // chegado pelos separadores abertos do utilizador — SELECT única antes de inserir,
+  // mesma chave do logSightings (evita inflar estatísticas e o LIMIT do getSightingStats).
+  let have = new Set<string>();
+  if (!dryRun && planes.length) {
+    const icaos = [...new Set(planes.map((p) => p.icao24))];
+    const times = planes.map((p) => new Date(p.posTime * 1000).toISOString()).sort();
+    const existing = await db.sql`
+      SELECT icao24, seen_at FROM aircraft_sightings
+      WHERE icao24 = ANY(${icaos}) AND seen_at >= ${times[0]} AND seen_at <= ${times[times.length - 1]}
+    `;
+    have = new Set(existing.map((r) => `${String(r.icao24)}|${(r.seen_at as Date).toISOString()}`));
+  }
+
+  let saved = 0;
   if (!dryRun) {
     for (const p of planes) {
       const d = new Date(p.posTime * 1000);
+      if (have.has(`${p.icao24}|${d.toISOString()}`)) continue;
       const { weekday, minuteOfDay } = lisbonParts(d);
       await db.sql`
         INSERT INTO aircraft_sightings (callsign, icao24, airline, seen_at, weekday, minute_of_day, latitude, longitude, altitude_m, track, speed)
         VALUES (${p.callsign}, ${p.icao24}, ${p.callsign.slice(0, 3)}, ${d.toISOString()}, ${weekday}, ${minuteOfDay}, ${p.lat}, ${p.lon}, ${Math.round(p.altM)}, ${Math.round(p.track)}, ${p.velocity})
       `;
+      saved++;
     }
   }
-  out.push({ seen: planes.length, saved: dryRun ? 0 : planes.length, source: fetched.source });
+  out.push({ seen: planes.length, saved, source: fetched.source });
   return out;
 }
