@@ -196,3 +196,55 @@ Nota de expectativa: o erro transversal p90 do voo recto é **685 m** — um des
 **226 m** (o resíduo da foto) está **bem dentro** da dispersão normal de aeronaves no
 mesmo corredor. Ou seja: "era outro avião, na mesma aerovia, 0,2 NM ao lado" é
 estatisticamente banal — não é uma coincidência forçada.
+
+---
+
+# Verificação independente da posição do observador (Google Maps)
+
+O utilizador abriu o Google Maps e clicou no telhado do prédio:
+**38,75345391 · −8,95644503**.
+
+| Fonte | Coordenadas | Δ vs reconstrução |
+|---|---|---|
+| App de GPS 1 e 2 (base da reconstrução) | 38,7535 · −8,9565 | — |
+| **Google Maps (telhado)** | 38,75345391 · −8,95644503 | **7,00 m** (5,12 m a sul, 4,77 m a leste) |
+
+Componente perpendicular à linha de vista (az 71°): **6,4 m**. Seriam precisos
+**371 m** → o desvio do observador explica **1,7 %** da discrepância.
+
+**Conclusão: a posição do observador está definitivamente excluída** — três fontes
+independentes (duas apps de GPS e o Google Maps) concordam dentro de 7 m.
+
+## A discrepância inteira, em metros
+
+Previsão do trilho real (EWG1KG, interpolação dos 34 fixos): separação mínima
+**37,36′** (Δaz +22,58′, Δel −29,76′). A foto: **0,25′** — trânsito quase central.
+A 34,40 km, 37,1′ = **371 m = 0,21 NM**.
+
+Toda a diferença entre "não passa" e "passa pelo centro da Lua" é **0,2 milhas de
+posição ao longo de 34 km** (posição lateral, altitude, ou a soma das duas — a
+decomposição não distingue).
+
+Onde é que 371 m cai na distribuição medida neste documento (voo recto, base ao
+milissegundo): **entre a mediana (185 m) e o p90 (685 m)**, grosso modo o percentil
+75-85. Invulgar, mas banal num universo de trânsitos rasantes.
+
+## E o que a app fazia nesse instante — depende da idade do fix
+
+`errorModel` com v = 205 m/s, 34,40 km, dt ≈ 9 s:
+
+| idade do fix | erro | disco+erro | veredicto da app |
+|---|---|---|---|
+| 0 s | 148 m (14,8′) | 31,7′ | **esconde o avião** (`return null`) |
+| 15 s | 194 m (19,3′) | 36,2′ | **esconde** |
+| 30 s | 238 m (23,8′) | 40,7′ | lista como "baixa" |
+| 60 s | 328 m (32,8′) | 49,7′ | lista como "baixa" |
+
+A geometria da app **não está errada**: o erro que ela estima (148–328 m) é da mesma
+ordem do desvio real (371 m). O problema é o **silêncio** — com o fix fresco a app não
+mostra o avião de todo, e o utilizador nunca fica a saber que houve um "quase". Com o
+fix a 30–60 s mostra-o como "baixa", que é o comportamento honesto.
+
+Consequência de produto (a decidir): não alargar o erro (ficaria conservador demais),
+mas (a) nunca descartar em silêncio um avião a menos de ~1° e (b) medir o erro real no
+regime 10–60 s com registo de previsões + "vi / não vi".
