@@ -32,6 +32,15 @@ import { haversineKm, bearingDeg, LatLon } from '../src/lib/geo';
 
 type Fix = { key: string; tMs: number; lat: number; lon: number; altM: number; track: number; speed: number };
 
+/** Timestamp robusto: aceita "2026-12-11 19:35:26.221+00" (Neon), ISO com Z, ou "+01:00". */
+function parseTime(v: unknown): number {
+  if (typeof v !== 'string' || !v.trim()) return NaN;
+  let t = v.trim().replace(' ', 'T');
+  if (/[+-]\d{2}$/.test(t)) t += ':00';                        // "+00" → "+00:00"
+  else if (!/(Z|[+-]\d{2}:?\d{2})$/.test(t)) t += 'Z';        // sem fuso → UTC
+  return Date.parse(t);
+}
+
 const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN);
 const pick = (o: Record<string, unknown>, ...names: string[]) => {
   for (const n of names) if (o[n] !== undefined && o[n] !== null && o[n] !== '') return o[n];
@@ -69,12 +78,7 @@ function loadFixes(path: string): { fixes: Fix[]; source: string } {
     const speed = num(pick(r, 'speed', 'velocity', 'ground_speed', 'gs'));
     if (![lat, lon, altM, track, speed].every(Number.isFinite)) continue;
 
-    let tMs = NaN;
-    const seenAt = pick(r, 'seen_at', 'seenAt');
-    if (typeof seenAt === 'string') {
-      const ms = Date.parse(seenAt.includes('T') || seenAt.endsWith('Z') ? seenAt : seenAt.replace(' ', 'T') + 'Z');
-      if (Number.isFinite(ms)) { tMs = ms; if (/:?\d{2}\.\d|:\d{2}:\d{2}/.test(seenAt)) withSeconds++; }
-    }
+    let tMs = parseTime(pick(r, 'seen_at', 'seenAt'));
     if (!Number.isFinite(tMs)) {
       // Export da app: day + minuteOfDay (minuto inteiro → quantização conhecida)
       const day = pick(r, 'day');
@@ -86,6 +90,7 @@ function loadFixes(path: string): { fixes: Fix[]; source: string } {
     const icao = pick(r, 'icao24', 'icao');
     const cs = pick(r, 'callsign');
     const key = icao ? String(icao).toLowerCase() : `${String(cs ?? '?')}|${new Date(tMs).toISOString().slice(0, 10)}`;
+    if (typeof pick(r, 'seen_at', 'seenAt') === 'string' && /:\d{2}:\d{2}/.test(String(pick(r, 'seen_at', 'seenAt')))) withSeconds++;
     fixes.push({ key, tMs, lat, lon, altM, track, speed });
   }
   fixes.sort((a, b) => a.tMs - b.tMs);
