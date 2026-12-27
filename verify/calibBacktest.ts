@@ -59,7 +59,7 @@ function parseCsv(text: string): Record<string, unknown>[] {
   });
 }
 
-function loadFixes(path: string): { fixes: Fix[]; source: string } {
+function loadFixes(path: string): { fixes: Fix[]; source: string; exact: boolean } {
   const raw = fs.readFileSync(path, 'utf8').trim();
   let records: Record<string, unknown>[];
   if (raw.startsWith('{') || raw.startsWith('[')) {
@@ -94,7 +94,9 @@ function loadFixes(path: string): { fixes: Fix[]; source: string } {
     fixes.push({ key, tMs, lat, lon, altM, track, speed });
   }
   fixes.sort((a, b) => a.tMs - b.tMs);
-  return { fixes, source: withSeconds > 0 ? 'base de dados (segundos)' : 'export da app (minuto)' };
+  // `exact`: o instante vem do feed (segundos/ms), não truncado ao minuto. Decide a janela
+  // do δ e o Δt mínimo aceitável — ver o comentário em main().
+  return { fixes, source: withSeconds > 0 ? 'base de dados (segundos)' : 'export da app (minuto)', exact: withSeconds > 0 };
 }
 
 const q = (a: number[], p: number) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.max(0, Math.floor(p * s.length)))]; };
@@ -107,7 +109,15 @@ function main() {
     ? (() => { const [lat, lon, alt] = process.argv[obsArg + 1].split(',').map(Number); return { lat, lon, alt }; })()
     : { lat: 38.7535, lon: -8.9565, alt: 60 };
 
-  const { fixes, source } = loadFixes(path);
+  const { fixes, source, exact } = loadFixes(path);
+  // Δt mínimo: com hora exata, 5 s já é uma amostra útil (o regime 10–60 s da app ao vivo);
+  // com o minuto truncado do export da app, menos de 20 s não diz nada (±60 s de quantização).
+  const MIN_DT_S = exact ? 5 : 20;
+  // Janela do δ: com hora exata só há desvio de relógio (±5 s). Com o minuto truncado, o
+  // instante verdadeiro está em [t, t+60). A janela antiga (±90 s) era larga de mais: em
+  // dados exatos ia buscar o movimento real do avião e zerava o erro (δ ≈ Δt), escondendo
+  // o que se quer medir.
+  const DELTA_MAX_S = exact ? 5 : 60;
   const by = new Map<string, Fix[]>();
   for (const f of fixes) { if (!by.has(f.key)) by.set(f.key, []); by.get(f.key)!.push(f); }
   console.log(`Fonte: ${path}\n  ${fixes.length} fixos · ${by.size} aeronaves · ${source}\n`);
@@ -118,14 +128,14 @@ function main() {
     for (let i = 0; i + 1 < v.length; i++) {
       const a = v[i], b = v[i + 1];
       const dtS = (b.tMs - a.tMs) / 1000;
-      if (dtS < 20 || dtS > 1200) continue;
+      if (dtS < MIN_DT_S || dtS > 1200) continue;
       const jumpKm = haversineKm({ lat: a.lat, lon: a.lon }, { lat: b.lat, lon: b.lon });
       if (jumpKm > (a.speed * dtS) / 1000 + 50) continue; // salto impossível = callsign reutilizado
       const p: Plane = { icao24: 'x', callsign: a.key, country: 'PT', posTime: a.tMs / 1000,
         lat: a.lat, lon: a.lon, altM: a.altM, velocity: a.speed, track: a.track, vrate: 0 };
       // δ ótimo: absorve a quantização do timestamp antes de medir o erro de posição
       let best = { e: Infinity, d: 0 };
-      for (let d = -90; d <= 90; d += 1) {
+      for (let d = -DELTA_MAX_S; d <= DELTA_MAX_S; d += 1) {
         const pr = planeAt(p, b.tMs + d * 1000);
         const e = haversineKm({ lat: pr.lat, lon: pr.lon }, { lat: b.lat, lon: b.lon }) * 1000;
         if (e < best.e) best = { e, d };

@@ -10,6 +10,7 @@ import { compass } from '../lib/geo';
 import { Navigation } from 'lucide-react';
 import { bodyTopo, fieldOfView } from '../lib/astro';
 import { fmtCoord, fmtIn, fmtNum, fmtTime, mapsUrl } from '../lib/format';
+import CalibPanel from '../components/CalibPanel';
 import DiscDiagram from '../components/DiscDiagram';
 import Visor from '../components/Visor';
 import ObservationDialog, { type ObsPrefill } from '../components/ObservationDialog';
@@ -105,6 +106,7 @@ export default function Aircraft() {
           ))}
         </div>
       </div>
+      <CalibPanel />
       <Dialog open={obsListOpen} onOpenChange={setObsListOpen}>
         <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
           <DialogHeader><DialogTitle>As minhas observações</DialogTitle></DialogHeader>

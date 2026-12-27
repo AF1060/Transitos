@@ -79,6 +79,28 @@ Vite/React, backend Netlify Functions, Postgres.
   `pg` + `DATABASE_URL` — Supabase ou Neon, mesma interface `db.sql`. Detalhes na secção
   **"Recolha externa"** abaixo.
 
+### 9. Calibração no dispositivo (previsões + fixos seguidos)
+Faltava medir o `errorModel` no regime que a app usa ao vivo (10–60 s): a base de dados só
+tem pares a ~300 s. Duas peças novas, **só neste dispositivo** (localStorage, sem rede nem
+base de dados), no painel *Calibração* da página Aviões:
+
+- **Registo de previsões** (`src/lib/predLog.ts`) — cada previsão que chega ao disco/à orla
+  fica com o retrato completo **e com o fixo que a gerou** (posição, rumo, velocidade,
+  altitude, instante, idade), para se poder recalcular fora da app. Depois do momento, três
+  respostas: **Vi / Não vi / Não olhei** (a terceira evita contaminar o modelo com quem não
+  estava a olhar). Tecto 400 linhas; export JSON/CSV; import para juntar dispositivos.
+- **Gravação de fixos** (`src/lib/calib.ts`) — janela de 5/10/20/30 min em que o vigia pede
+  de **10 em 10 s** em vez de 45 s (só acelera com saldo saudável na fonte; expira sozinha;
+  tecto 8 000 linhas). O export sai no **mesmo formato do export do Neon**, por isso
+  `verify/calibBacktest.ts` lê-o sem alterações.
+- **Harness corrigido** (`verify/calibBacktest.ts`): aceitava só pares com Δt ≥ 20 s e
+  procurava o δ em ±90 s — em dados com hora exata isso ia buscar o movimento real do avião
+  (δ ≈ Δt) e escondia o erro. Agora Δt ≥ 5 s (20 s no export ao minuto) e δ em ±5 s
+  (±60 s no export ao minuto). Números da calibração revistos em
+  `verify/CALIBRACAO-EWG1KG.md`.
+- Testes: `verify/predLogCheck.ts` (P1–P6, C1–C3 e um teste de **integração** C4 que corre
+  o backtest sobre um fixture exportado e exige Δt ≈ 10 s).
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|
@@ -86,6 +108,8 @@ Vite/React, backend Netlify Functions, Postgres.
 | `vite build` | ✅ |
 | Typecheck das funções Netlify | ✅ |
 | Harness `verify/transitCheck.ts` (16 secções) | ✅ 0 REVER, 19 OK — `verify/results-recheck.txt` |
+| `verify/predLogCheck.ts` (P1–P6, C1–C4) | ✅ (2026-12-27) |
+| `verify/calibBacktest.ts` sobre 5 731 fixos + fixture de 10 s | ✅ |
 
 Branch **`arena/7158b987-transitos`** pushed (`3025d58` trabalho completo + `2584ca4` recheck);
 tag de segurança **`backup/pre-merge-3025d58-final`** no GitHub.

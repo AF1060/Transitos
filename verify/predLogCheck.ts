@@ -1,0 +1,200 @@
+/**
+ * Testes de caracterização do registo de previsões e do modo calibração.
+ *
+ * O que fixa (contratos que a UI e o harness dependem):
+ *   P1  `entryFrom` retrata a previsão e guarda o FIXO que a gerou (+ idade do fixo);
+ *   P2  `record` junta a mesma passagem (mesmo avião/alvo ≤30 s) e não duplica;
+ *   P3  `answer` guarda o resultado sem tocar no resto;
+ *   P4  tecto de MAX_ENTRIES com as linhas mais recentes a sobreviver;
+ *   P5  CSV/JSON: ida-e-volta (parsePredLog) sem perder o fixo;
+ *   P6  `isInteresting` filtra o que não chega perto do disco;
+ *   C1/C2/C3  calibração: gravação, dedupe do mesmo fixo, expiração, tecto de linhas;
+ *   C4  **integração**: o JSON exportado é lido pelo `verify/calibBacktest.ts`
+ *       como "base de dados (segundos)" e produz pares a ~10 s (o regime 10–60 s
+ *       que a base de dados não tem).
+ *
+ * Correr: npx tsx verify/predLogCheck.ts
+ */
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import type { Plane, PlanePrediction } from '../src/lib/aircraft';
+import {
+  createPredLog, entryFrom, isInteresting, memoryKV, predLogCsv, predLogJson, parsePredLog,
+  MAX_ENTRIES, PREDLOG_EVENT,
+} from '../src/lib/predLog';
+import { createCalib, calibCsv, calibJson, memoryKV as calibKV, MAX_ROWS } from '../src/lib/calib';
+
+let fail = 0;
+const ok = (cond: boolean, msg: string) => {
+  console.log(`${cond ? 'OK   ' : 'FALHA'} ${msg}`);
+  if (!cond) fail++;
+};
+
+const T0 = Date.UTC(2026, 11, 23, 18, 38, 0);
+const HOME = { lat: 38.7535, lon: -8.9565, alt: 60 };
+const SETTINGS = { maxTravelKm: 30, aircraftOffsetPercent: 80 };
+
+const plane = (over: Partial<Plane> = {}): Plane => ({
+  icao24: '4caf00', callsign: 'EWG1KG', country: 'Portugal', posTime: (T0 - 20_000) / 1000,
+  lat: 38.847, lon: -8.611, altM: 11582, velocity: 205, track: 39, vrate: 0,
+  turn: 0, maneuvering: false, ...over,
+});
+
+const pred = (over: Partial<PlanePrediction> = {}): PlanePrediction => ({
+  plane: plane(), closest: T0 + 30_000, minSep: 0.004, entry: T0 + 29_000, marginEntry: T0 + 20_000,
+  inDiscS: 0.31, errDeg: 0.247, errS: 7, rangeKm: 34.4,
+  confidence: 'média', trust: 'alta', radiusDeg: 0.281, alternatives: [], ...over,
+});
+
+// ── P1: retrato completo ──────────────────────────────────────────────────────
+const log = createPredLog(memoryKV());
+const e1 = entryFrom(pred(), HOME, 'Lua', SETTINGS, T0);
+ok(e1.fix.altM === 11582 && e1.fix.track === 39 && e1.fix.velocity === 205, 'P1 fixo guardado (alt/rumo/velocidade)');
+ok(e1.fix.posTime === (T0 - 20_000) / 1000, 'P1 instante do fixo = posTime, não o do registo');
+ok(e1.fixAgeS === 20, `P1 idade do fixo ${e1.fixAgeS} s (esperado 20)`);
+ok(e1.home.lat === HOME.lat && e1.settings.maxTravelKm === 30, 'P1 local e definições que geraram a previsão');
+ok(e1.outcome === null && e1.answeredAt === null, 'P1 nasce sem resultado');
+ok(e1.id === `4caf00|Lua|${Math.round((T0 + 29_000) / 30_000)}`, `P1 id estável (${e1.id})`);
+
+// ── P2: dedupe da mesma passagem ──────────────────────────────────────────────
+ok(log.record([e1]) === 1, 'P2 primeira previsão entra');
+const e1b = entryFrom(pred({ closest: T0 + 50_000, entry: T0 + 49_000 }), HOME, 'Lua', SETTINGS, T0 + 2000);
+ok(log.record([e1b]) === 0, 'P2 mesma passagem 20 s depois → não duplica');
+const other = entryFrom(pred({ plane: plane({ icao24: '4caf01', callsign: 'RYR1AB' }) }), HOME, 'Lua', SETTINGS, T0);
+ok(log.record([other]) === 1, 'P2 outro avião entra');
+const far = entryFrom(pred({ closest: T0 + 120_000, entry: T0 + 119_000 }), HOME, 'Lua', SETTINGS, T0);
+ok(log.record([far]) === 1, 'P2 mesmo avião 90 s depois → passagem nova');
+const sol = entryFrom(pred(), HOME, 'Sol', SETTINGS, T0);
+ok(log.record([sol]) === 1, 'P2 mesmo avião e outra hora → alvo diferente conta como nova passagem');
+ok(log.load().length === 4, `P2 total ${log.load().length} (esperado 4)`);
+
+// ── P3: resposta ─────────────────────────────────────────────────────────────
+const answered = log.answer(e1.id, 'vi', T0 + 60_000);
+const back1 = answered.find((x) => x.id === e1.id)!;
+ok(back1.outcome === 'vi' && back1.answeredAt === T0 + 60_000, 'P3 guarda resultado e instante');
+ok(back1.fix.lat === e1.fix.lat && back1.closest === e1.closest, 'P3 resposta não altera a previsão');
+log.answer(e1.id, 'nao-olhei', T0 + 70_000);
+ok(log.load().find((x) => x.id === e1.id)!.outcome === 'nao-olhei', 'P3 pode corrigir a resposta');
+
+// ── P4: tecto ────────────────────────────────────────────────────────────────
+const big = createPredLog(memoryKV());
+for (let i = 0; i < MAX_ENTRIES + 25; i++) {
+  big.record([entryFrom(pred({ closest: T0 + i * 120_000, entry: T0 + i * 120_000 }), HOME, 'Lua', SETTINGS, T0 + i * 1000)]);
+}
+const kept = big.load();
+ok(kept.length === MAX_ENTRIES, `P4 tecto ${kept.length} = ${MAX_ENTRIES}`);
+ok(kept[0].createdAt === T0 + (MAX_ENTRIES + 24) * 1000, 'P4 ficam as mais recentes');
+ok(kept.every((x) => Number.isFinite(x.fix.posTime)), 'P4 nenhuma linha corrompida com o corte');
+
+// ── P5: ficheiros ────────────────────────────────────────────────────────────
+const list = log.load();
+const csv = predLogCsv(list);
+const lines = csv.trim().split('\n');
+ok(lines.length === list.length + 1, `P5 CSV com cabeçalho + ${list.length} linhas`);
+ok(lines[0].startsWith('id;resultado;respondido_em;voo;icao24;alvo;'), 'P5 cabeçalho PT com ; (Excel)');
+ok(lines[0].split(';').length === lines[1].split(';').length, 'P5 todas as linhas com o mesmo nº de colunas');
+ok(csv.includes('"EWG1KG"'), 'P5 callsign entre aspas');
+
+const json = predLogJson(list);
+const parsedJson = JSON.parse(json);
+ok(parsedJson.kind === 'predlog' && parsedJson.entries.length === list.length, 'P5 JSON com kind e entries');
+const kv2 = memoryKV();
+const imported = parsePredLog(json, kv2);
+ok(imported === list.length, `P5 importação ${imported} linhas para um dispositivo novo`);
+ok(createPredLog(kv2).load().every((x) => x.fix.lat === 38.847 && x.outcome === x.outcome), 'P5 fixo sobrevive à ida-e-volta');
+ok(parsePredLog(json, kv2) === 0, 'P5 reimportar o mesmo ficheiro não duplica');
+let threw = false;
+try { parsePredLog('{"nada":1}', memoryKV()); } catch { threw = true; }
+ok(threw, 'P5 ficheiro inválido é rejeitado');
+
+// ── P6: filtro do que interessa ──────────────────────────────────────────────
+ok(isInteresting(pred(), 2, 30), 'P6 entra no disco → interessa');
+ok(isInteresting(pred({ entry: null, minSep: 0.3, radiusDeg: 0.281 }), 2, 30), 'P6 rasante dentro do disco+orla → interessa');
+ok(!isInteresting(pred({ entry: null, minSep: 5, radiusDeg: 0.281 }), 2, 30), 'P6 longe e sem alternativa → não interessa');
+ok(isInteresting(pred({
+  entry: null, minSep: 5, radiusDeg: 0.281,
+  alternatives: [{ t: T0, lat: 39, lon: -9, distKm: 12, brg: 40, band: null }],
+}), 2, 30), 'P6 local alternativo ao alcance → interessa');
+
+// ── C1/C2/C3: modo calibração ────────────────────────────────────────────────
+let clock = T0;
+const cal = createCalib(calibKV(), () => clock);
+ok(!cal.state().active, 'C1 começa desligado');
+cal.start(10);
+ok(cal.state().active && cal.state().minutes === 10, 'C1 arranca com a janela pedida');
+const planes = [
+  plane({ icao24: 'a1', posTime: (T0 + 10_000) / 1000 }),
+  plane({ icao24: 'a2', callsign: 'TAP1', posTime: (T0 + 10_000) / 1000 }),
+];
+ok(cal.add(planes, T0 + 10_000) === 2, 'C1 grava os dois fixos');
+ok(cal.add(planes, T0 + 12_000) === 0, 'C1 repetição do mesmo fixo não duplica');
+ok(cal.add([plane({ icao24: 'a1', posTime: (T0 + 20_000) / 1000 })], T0 + 20_000) === 1, 'C1 fixo novo do mesmo avião entra');
+clock = T0 + 10_000; // 10 s depois de arrancar
+const st = cal.state();
+ok(st.rows === 3 && st.remainingMs === 590_000, `C1 ${st.rows} fixos, faltam ${Math.round(st.remainingMs / 1000)} s`);
+
+clock = T0 + 10 * 60_000 + 1; // passou a janela
+ok(!cal.state().active, 'C2 janela fechada desliga-se sozinha');
+ok(cal.add([plane({ icao24: 'a3' })], clock) === 0, 'C2 depois de fechar não grava nada');
+
+const cal2 = createCalib(calibKV(), () => T0);
+cal2.start(10);
+const many = Array.from({ length: MAX_ROWS + 50 }, (_, i) => plane({ icao24: `x${i}`, posTime: (T0 + i) / 1000 }));
+cal2.add(many, T0 + 5_000);
+ok(cal2.rows().length === MAX_ROWS, `C3 tecto de linhas ${cal2.rows().length} = ${MAX_ROWS}`);
+
+// ── C4: integração com o harness (o export é lido tal e qual) ────────────────
+const cal3 = createCalib(calibKV(), () => T0);
+cal3.start(10);
+// 2 aviões a voar para NE a 205 m/s, 8 fixos cada a 10 s (o regime que queremos medir)
+const RAD = Math.PI / 180;
+for (let i = 0; i < 8; i++) {
+  const t = (T0 + i * 10_000) / 1000;
+  const rows = ['a1', 'a2'].map((icao, j) => {
+    const dist = 20_000 + 205 * (i * 10) + j * 4000; // metros ao longo do rumo
+    const lat = HOME.lat + (dist * Math.cos(39 * RAD)) / 111_132;
+    const lon = HOME.lon + (dist * Math.sin(39 * RAD)) / (111_320 * Math.cos(HOME.lat * RAD));
+    return plane({ icao24: icao, callsign: j ? 'TAP1' : 'EWG1KG', posTime: t, lat, lon, track: 39 });
+  });
+  cal3.add(rows, t * 1000);
+}
+const fixture = '/tmp/calib-fixture.json';
+fs.writeFileSync(fixture, calibJson(cal3.rows(), new Date(T0)));
+let out = '';
+try {
+  out = execFileSync('npx', ['tsx', 'verify/calibBacktest.ts', fixture, '--obs', '38.7535,-8.9565,60'], { encoding: 'utf8' });
+} catch (e) {
+  out = String((e as { stdout?: string }).stdout ?? e);
+}
+ok(out.includes('base de dados (segundos)'), 'C4 harness reconhece o export como segundos (não minuto)');
+const pares = /Pares:\s*(\d+)/.exec(out);
+ok(!!pares && Number(pares[1]) >= 12, `C4 pares: ${pares?.[1] ?? '0'} (esperado 14 = 2 aviões × 7)`);
+const dt = /Δt mediana\s*([\d.]+)\s*s/.exec(out);
+ok(!!dt && Math.abs(Number(dt[1]) - 10) < 0.5, `C4 Δt mediana ${dt?.[1] ?? '?'} s ≈ 10 s (regime 10–60 s)`);
+
+const csvCal = calibCsv(cal3.rows());
+const headCal = csvCal.split('\n')[0];
+ok(headCal === 'icao24,callsign,seen_at,latitude,longitude,altitude_m,track,speed', 'C4 CSV com as colunas do export do Neon');
+fs.writeFileSync('/tmp/calib-fixture.csv', csvCal);
+let outCsv = '';
+try {
+  outCsv = execFileSync('npx', ['tsx', 'verify/calibBacktest.ts', '/tmp/calib-fixture.csv'], { encoding: 'utf8' });
+} catch (e) {
+  outCsv = String((e as { stdout?: string }).stdout ?? e);
+}
+ok(/Pares:\s*(\d+)/.test(outCsv), 'C4 o CSV também é lido pelo harness');
+
+// ── evento de UI ────────────────────────────────────────────────────────────
+let fired = 0;
+const handler = () => { fired++; };
+if (typeof window !== 'undefined') {
+  window.addEventListener(PREDLOG_EVENT, handler);
+  createPredLog(memoryKV()).record([e1]);
+  window.removeEventListener(PREDLOG_EVENT, handler);
+  ok(fired === 1, 'UI é avisada quando o registo muda');
+} else {
+  console.log('SKIP  evento de UI (sem DOM neste ambiente)');
+}
+
+console.log(fail === 0 ? '\nTODAS AS VERIFICAÇÕES OK' : `\n${fail} FALHAS`);
+process.exit(fail === 0 ? 0 : 1);
