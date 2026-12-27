@@ -100,23 +100,38 @@ rumo/velocidade) vs posição real do fixo seguinte, com um desvio temporal δ a
 para absorver a quantização do timestamp. Resultado comparado com a banda do
 `errorModel` (60 m + 0,3·v + growth·Δt).
 
+**O δ depende da fonte** — corrigido a 2026-12-27:
+
+| Fonte | Δt mínimo | janela do δ | porquê |
+|---|---|---|---|
+| export da app (minuto truncado) | 20 s | ±60 s | o instante verdadeiro está em [t, t+60) |
+| export da BD / modo calibração (segundos) | **5 s** | **±5 s** | só há desvio de relógio |
+
+Antes usava-se ±90 s nas duas fontes — em dados com hora exata isso ia buscar o **movimento
+real do avião** (o ótimo caía em δ ≈ Δt, fora da janela) e escondia parte do erro. As tabelas
+abaixo são as revistas. O δ mediano na base passou de −7 s para **−5 s**: a cadeia de tempo é
+limpa e quase todo o δ antigo era movimento capturado pelo algoritmo, não desvio de relógio.
+
 ## Resultados (export da app; Δt mediana 300 s)
 
 | Grupo | n | erro real (mediana) | p90 | modelo p90 | razão | cobertura |
 |---|---|---|---|---|---|---|
-| Todos | 147 | 721 m | 31,3 km | 9,0 km | 0,48× | 71 % |
-| **Rumo estável (≤2°)** | **75** | **363 m** | **633 m** | 1,21 km | **0,33×** | **99 %** |
-| Δrume 2–10° | 14 | 2,5 km | 6,7 km | 9,0 km | 0,70× | 71 % |
-| Manobra (>10°) | 58 | 13,4 km | 40,4 km | 9,0 km | 1,65× | 34 % |
+| Todos | 147 | 1,61 km | 32,3 km | 9,0 km | 0,60× | 64 % |
+| **Rumo estável (≤2°)** | **75** | **412 m** | **1,96 km** | 1,21 km | **0,38×** | **88 %** |
+| Δrume 2–10° | 14 | 3,5 km | 8,0 km | 9,0 km | 0,73× | 71 % |
+| Manobra (>10°) | 58 | 14,6 km | 43,4 km | 9,0 km | 1,74× | 31 % |
 
-**Cadeia de tempo**: δ mediana −15 s, média −18 s, p5/p95 −90/+87 s → sem viés
-sistemático acima de ~20 s (a cauda é a quantização do minuto).
+**Cadeia de tempo**: δ mediana −15 s, média −14 s, p5/p95 −60/+60 s → a cauda é
+exatamente a quantização do minuto (o δ só pode valer ±60 s nesta fonte).
 
 ## Conclusões
 
-1. **O ramo de voo recto (growth 3 m/s) está validado**: cobre 99 % dos casos reais e é
-   ~1,7× mais largo que a realidade na mediana. Conservador, do lado certo.
-2. Apertar o growth **reduziria candidatos falsos**: 2 m/s cobre 95 %, 1,5 m/s cobre 84 %.
+1. **O voo recto com growth 3 m/s cobre 88 %** (export da app) e **80 %** (base ao
+   milissegundo): é ~2,6× mais largo que a realidade na mediana, mas o **p90 real fica
+   acima do p90 do modelo** — há uma cauda de 12–20 % que a banda não apanha. Não é
+   motivo para alargar: essa cauda é de pares a 300 s, muito além dos 60 s de idade
+   máxima que a app aceita (`FIX_AGE_MAX_S`).
+2. Apertar o growth **reduziria candidatos falsos**: 2 m/s cobre 83 %, 1,5 m/s cobre 72 %.
    Recomendação atual: **manter 3 m/s** (o ruído ganho não paga o risco de esconder um
    trânsito real). Fica medido, não opinado.
 3. **O ramo de manobra só serve para manobras já detetadas**: manobras imprevistas
@@ -130,8 +145,8 @@ sistemático acima de ~20 s (a cauda é a quantização do minuto).
 | Fonte | Como | O que calibra |
 |---|---|---|
 | **Base de dados (Neon)** | SQL Editor → `SELECT icao24, callsign, seen_at, latitude, longitude, altitude_m, track, speed FROM aircraft_sightings ORDER BY seen_at;` → exportar CSV/JSON | `seen_at` ao segundo + `icao24` único → growth, piso de 60 m, 0,3·v e viés temporal, sem a quantização do minuto |
-| **Modo calibração na app** (a implementar) | fixos consecutivos (~10 s) de cada avião no espelho local | o regime curto (10–60 s), que é o que a app usa para prever trânsitos |
-| **Registo de previsões + resultado** (a implementar) | por cada candidato: sep previsto, errDeg, idade do fixo, range e um "vi / não vi" | taxa de falsos alarmes vs deteções por banda de confiança (só há 1 caso rotulado: esta foto) |
+| **Modo calibração na app** ✅ | página Aviões → *Calibração* → **10 min** → exportar JSON/CSV | o regime curto (10–60 s), que é o que a app usa para prever trânsitos |
+| **Registo de previsões + resultado** ✅ | automático: cada previsão que chega ao disco fica com um botão **Vi / Não vi / Não olhei** | taxa de falsos alarmes vs deteções por banda de confiança |
 
 ---
 
@@ -166,7 +181,7 @@ por dois caminhos independentes (tamanho angular + taxa angular).
 
 ## Export da base de dados (Neon, `seen_at` ao milissegundo)
 
-5 731 fixos · 1 789 aeronaves · **773 pares** · Δt mediana 303 s. Reproduzir:
+5 731 fixos · 1 789 aeronaves · **816 pares** · Δt mediana 283 s. Reproduzir:
 
 ```
 npx tsx verify/calibBacktest.ts <export-neondb.json> --obs 38.7535,-8.9565,60
@@ -174,17 +189,24 @@ npx tsx verify/calibBacktest.ts <export-neondb.json> --obs 38.7535,-8.9565,60
 
 | Grupo | n | erro real (mediana) | p90 | modelo p90 | razão | cobertura |
 |---|---|---|---|---|---|---|
-| Todos | 773 | 839 m | 74,3 km | 20,7 km | 0,53× | 60 % |
-| **Rumo estável (≤2°)** | **385** | **185 m** | **685 m** | 1,29 km | **0,31×** | **96 %** |
-| Δrume 2–10° | 46 | 1,4 km | 6,9 km | 9,2 km | 0,78× | 65 % |
-| Manobra (>10°) | 342 | 28,3 km | 97,0 km | 21,2 km | 2,72× | 18 % |
+| Todos | 816 | 2,17 km | 82,3 km | 20,5 km | 1,04× | 49 % |
+| **Rumo estável (≤2°)** | **422** | **211 m** | **3,59 km** | 1,27 km | **0,38×** | **80 %** |
+| Δrume 2–10° | 48 | 3,6 km | 13,4 km | 9,2 km | 1,07× | 46 % |
+| Manobra (>10°) | 346 | 36,7 km | 108 km | 21,2 km | 3,29× | 12 % |
 
-**Cadeia de tempo**: δ mediana **−7 s**, média −29 s, p5/p95 −90/+29 s → sem viés
-apreciável (o desvio mediano de −7 s é 2 % do intervalo de 300 s).
+**Cadeia de tempo**: δ mediana **−5 s**, média −2,2 s, p5/p95 **−5/+5 s** → a janela
+±5 s esgota-se, ou seja: com hora exata não há desvio de relógio detetável. É o resultado
+que se queria — e é o que a janela de ±90 s escondia.
 
-Afinar o growth com esta amostra (só rumo estável): **3 m/s → 96 %**, 2 m/s → 94 %,
-1,5 m/s → 89 %. Confirma a decisão de **manter 3 m/s**: apertar para 2 m/s já custa
+Afinar o growth com esta amostra (só rumo estável): **3 m/s → 80 %**, 2 m/s → 77 %,
+1,5 m/s → 72 %. Confirma a decisão de **manter 3 m/s**: apertar para 2 m/s já custa
 cobertura, e a 1,5 m/s começar-se-ia a esconder trânsitos reais.
+
+**Leitura honesta desta tabela**: a 300 s o modelo acerta na mediana (0,38× —
+conservador), mas a cauda real (p90 3,59 km) passa a banda (1,27 km). A app nunca
+extrapola 300 s (limite 60 s), por isso isto não é um defeito das previsões ao vivo —
+é precisamente a razão pela qual **falta medir o regime de 10–60 s**, agora possível
+com o modo calibração (`src/lib/calib.ts`).
 
 ## O que a base NÃO trouxe
 
@@ -192,10 +214,10 @@ No dia 23/12 só há dois lotes de recolha (12:14 e 20:49) — **nada perto das 
 coletor só guarda aviões que podiam alinhar em ±150 s do instante da recolha, e às 18:38
 não houve recolha. **A identificação do avião da foto continua em aberto.**
 
-Nota de expectativa: o erro transversal p90 do voo recto é **685 m** — um desvio de
-**226 m** (o resíduo da foto) está **bem dentro** da dispersão normal de aeronaves no
-mesmo corredor. Ou seja: "era outro avião, na mesma aerovia, 0,2 NM ao lado" é
-estatisticamente banal — não é uma coincidência forçada.
+Nota de expectativa: no voo recto o erro real mediano é **211 m** e o p90 **3,59 km** —
+o resíduo de **371 m** da foto (0,21 NM) fica logo acima da mediana. Ou seja: "era outro
+avião, na mesma aerovia, 0,2 NM ao lado" é estatisticamente **banal**, não uma
+coincidência forçada.
 
 ---
 
@@ -226,8 +248,8 @@ posição ao longo de 34 km** (posição lateral, altitude, ou a soma das duas �
 decomposição não distingue).
 
 Onde é que 371 m cai na distribuição medida neste documento (voo recto, base ao
-milissegundo): **entre a mediana (185 m) e o p90 (685 m)**, grosso modo o percentil
-75-85. Invulgar, mas banal num universo de trânsitos rasantes.
+milissegundo): mediana **211 m**, p90 **3,59 km** → é o **percentil ~60**. Não é um
+caso extremo: em ~4 de cada 10 passagens o desvio é maior do que este.
 
 ## E o que a app fazia nesse instante — depende da idade do fix
 
@@ -248,3 +270,52 @@ fix a 30–60 s mostra-o como "baixa", que é o comportamento honesto.
 Consequência de produto (a decidir): não alargar o erro (ficaria conservador demais),
 mas (a) nunca descartar em silêncio um avião a menos de ~1° e (b) medir o erro real no
 regime 10–60 s com registo de previsões + "vi / não vi".
+
+---
+
+# Calibração no dispositivo: o que a app já recolhe
+
+Foi construído exatamente o que faltava acima. Tudo local (localStorage), nada vai à
+base de dados nem à rede, e o utilizador controla cada ficheiro.
+
+## 1. Registar fixos seguidos (`src/lib/calib.ts` + painel em Aviões)
+
+- **Janela curta**: 5 / 10 / 20 / 30 min (por omissão 10). O vigia passa a pedir de
+  **10 em 10 s** em vez de 45 s. Expira e desliga-se sozinha.
+- **Orçamento**: só acelera com saldo saudável na fonte (`remaining > 150` ou
+  desconhecido); com saldo curto mantém o intervalo normal. Cada pedido extra é uma
+  invocação de função na Netlify — 10 min a 10 s são 60 invocações, dentro do plano Free.
+- **Grava** `icao24, callsign, posTime, lat, lon, alt, track, speed, vrate, recebido`
+  (dedupe por `icao24+posTime`, tecto de 8 000 linhas).
+- **Exporta no formato do export do Neon** → `verify/calibBacktest.ts` lê-o sem mudanças
+  e reporta "base de dados (segundos)" com pares de ~10 s:
+
+  ```
+  npx tsx verify/calibBacktest.ts fixos-calibracao-2026-12-28.json --obs 38.7535,-8.9565,60
+  ```
+
+## 2. Registo de previsões (`src/lib/predLog.ts`)
+
+Cada previsão que chega ao disco (ou à orla, ou a um local alternativo ao alcance) fica
+com o retrato completo: instantes previstos, separação, raio, erro, confiança, distância,
+**e o fixo que a gerou** (posição, rumo, velocidade, altitude, instante, idade), mais o
+local e as definições. Sem o fixo o registo não serviria para recalibrar — é o campo que
+permite repetir a previsão fora da app.
+
+Depois do momento previsto o painel pergunta **Vi / Não vi / Não olhei**. A terceira opção
+não é decoração: quem não estava a olhar não é prova contra a previsão, e misturá-lo com
+"não vi" empurraria o `errorModel` para o lado errado.
+
+- Tecto 400 linhas (≈250 kB), 3 respostas por passagem (corrigível), remoção individual;
+- Export JSON (com o fixo aninhado, para reprocessar) e CSV (29 colunas planas, `;`);
+- Import JSON para juntar dois dispositivos (dedupe pela mesma regra de 30 s);
+- Testes: `verify/predLogCheck.ts` — P1–P6 (retrato, dedupe, resposta, tecto, ficheiros,
+  filtro) e C1–C4 (gravação, expiração, tecto; **integração**: corre mesmo o
+  `calibBacktest` sobre um fixture exportado e exige Δt ≈ 10 s).
+
+## 3. O que isto permite medir a seguir
+
+Com uma sessão de 10 min num dia movimentado saem ~2 000 fixos e ~200 pares de 10 s —
+suficiente para responder à única pergunta que falta: **a banda de 60 s do `errorModel`
+cobre o erro real no horizonte que a app usa?** A resposta muda (ou não) o `growth` e o
+piso de 60 m, com dados, não com opinião.

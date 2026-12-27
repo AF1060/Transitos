@@ -1,6 +1,8 @@
 import { recordPlanes } from '../lib/sightings';
 import { createContext, useContext, useEffect, useMemo, useState, ReactNode } from 'react';
 import { getAircraft } from '../lib/apiClient';
+import { CALIB_EVENT, CALIB_POLL_MS, calib, calibIsActive } from '../lib/calib';
+import { entryFrom, isInteresting, predLog } from '../lib/predLog';
 import { useApp } from './AppContext';
 import { predict, turnRate, wrapDeg, Plane, PlanePrediction } from '../lib/aircraft';
 
@@ -97,7 +99,10 @@ function ingest(incoming: Plane[], tReq: number, tRes: number, feedTimeS: number
 // recolha agendada e para os outros observadores — em vez de continuar ao ritmo normal até rebentar.
 // Com a FlyItalyADSB como fonte principal (chave dedicada, sem este tipo de limite partilhado),
 // isto só entra em jogo quando se cai para a reserva adsb.lol.
-function intervalFor(remaining: number | null) {
+function intervalFor(remaining: number | null, fast = false) {
+  // Modo calibração: só acelera com saldo saudável (ou desconhecido) — nunca à custa do
+  // orçamento da fonte, que é partilhado com a recolha agendada e com os outros observadores.
+  if (fast && (remaining === null || remaining > 150)) return CALIB_POLL_MS;
   if (remaining === null) return POLL_MS;
   if (remaining > 150) return POLL_MS;
   if (remaining > 60) return POLL_MS * 2;
@@ -114,6 +119,14 @@ export function AircraftProvider({ children }: { children: ReactNode }) {
   const [meta, setMeta] = useState({ source: '', remaining: null as number | null, resetAt: null as number | null });
   const [now, setNow] = useState(Date.now());
   const [paused, setPaused] = useState(false);
+  // Ligar/desligar a gravação reinicia o ciclo (pedido imediato, intervalo de 10 s).
+  const [calibOn, setCalibOn] = useState(() => calibIsActive());
+  useEffect(() => {
+    const sync = () => setCalibOn(calibIsActive());
+    window.addEventListener(CALIB_EVENT, sync);
+    const id = setInterval(sync, 5000); // a janela também expira sozinha, sem evento
+    return () => { window.removeEventListener(CALIB_EVENT, sync); clearInterval(id); };
+  }, []);
 
   useEffect(() => {
     if (!watching || !loaded) return;
@@ -139,6 +152,7 @@ export function AircraftProvider({ children }: { children: ReactNode }) {
         setMeta({ source: r.source, remaining: r.remaining ?? null, resetAt: r.resetAt ?? null });
         // lastFetch = tReq (instante do pedido, marcado antes do fetch) → skew ponto médio.
         setPlanes(ingest(r.planes, lastFetch, tRes, r.time)); setLast(tRes); recordPlanes(r.planes);
+        calib.add(r.planes, tRes); // no-op fora do modo calibração
         setError(null); failures = 0;
       } catch {
         failures++;
@@ -146,7 +160,7 @@ export function AircraftProvider({ children }: { children: ReactNode }) {
       } finally {
         busy = false;
         // Em erro, recuo progressivo (45 s → 5 min); sem erro, o intervalo normal segue o saldo restante.
-        schedule(failures > 0 ? Math.min(POLL_MS * 2 ** failures, 300_000) : intervalFor(remaining));
+        schedule(failures > 0 ? Math.min(POLL_MS * 2 ** failures, 300_000) : intervalFor(remaining, calibOn));
       }
     }
     // Pausa quando o separador não está visível; ao voltar, atualiza logo se os dados já forem antigos.
@@ -154,7 +168,7 @@ export function AircraftProvider({ children }: { children: ReactNode }) {
       if (!alive) return;
       if (visible()) {
         setPaused(false);
-        schedule(Math.max(0, intervalFor(remaining) - (Date.now() - lastFetch)));
+        schedule(Math.max(0, intervalFor(remaining, calibOn) - (Date.now() - lastFetch)));
       } else {
         setPaused(true);
         clearTimeout(timer);
@@ -164,7 +178,7 @@ export function AircraftProvider({ children }: { children: ReactNode }) {
     setPaused(!visible());
     if (visible()) void poll();
     return () => { alive = false; clearTimeout(timer); document.removeEventListener('visibilitychange', onVisibility); };
-  }, [watching, loaded, home]);
+  }, [watching, loaded, home, calibOn]);
 
   useEffect(() => {
     if (!watching || paused) return;
@@ -189,6 +203,20 @@ export function AircraftProvider({ children }: { children: ReactNode }) {
         return (a.alternatives[0]?.t ?? a.closest) - (b.alternatives[0]?.t ?? b.closest);
       });
   }, [planes, home, target, settings.maxTravelKm, settings.aircraftOffsetPercent, now, watching, paused, lastUpdate]);
+
+  // Registo de previsões (só no dispositivo): fica o retrato da previsão + o fixo que a
+  // gerou, para depois se poder responder "vi / não vi / não olhei". `predLog.record`
+  // ignora o que já está lá — correr a cada 2 s não escreve nada de novo.
+  useEffect(() => {
+    if (!watching || paused || !predictions.length) return;
+    const at = Date.now();
+    predLog.record(
+      predictions
+        .filter((p) => isInteresting(p, settings.marginDegrees, settings.maxTravelKm))
+        .map((p) => entryFrom(p, home, target, settings, at)),
+    );
+  }, [predictions, watching, paused, home, target, settings]);
+
 
   return (
     <AircraftCtx.Provider value={{ watching, setWatching, planes, predictions, lastUpdate, error, paused, outOfBudget, ...meta }}>
