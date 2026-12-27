@@ -3,15 +3,7 @@ import { ArrowDown, ArrowUp, Eye, EyeOff } from 'lucide-react';
 import { bodyTopo, moonInfo, riseSet, Target } from '../lib/astro';
 import type { LatLon } from '../lib/geo';
 import { fmtHM, fmtNum } from '../lib/format';
-const ALT_MIN=-30,ALT_MAX=90,W=720,H=260;
-const X=(az:number)=>(az/360)*W;
-const Y=(el:number)=>((ALT_MAX-el)/(ALT_MAX-ALT_MIN))*H;
-function curve(target:Target,day:Date,home:LatLon){
-  const start=new Date(day);start.setHours(0,0,0,0);
-  const segs:string[][]=[[]];let prevAz=-1;
-  for(let m=0;m<=1440;m+=10){const b=bodyTopo(target,new Date(start.getTime()+m*60_000),home);if(prevAz>=0&&Math.abs(b.az-prevAz)>180)segs.push([]);segs[segs.length-1].push(`${X(b.az).toFixed(1)},${Y(Math.max(b.el,ALT_MIN)).toFixed(1)}`);prevAz=b.az;}
-  return segs.filter((s)=>s.length>1).map((s)=>s.join(' '));
-}
+import { ALT_MIN, SKY_H as H, SKY_W as W, arcPoints, dayArcs, skyX as X, skyY as Y } from '../lib/skyPath';
 export function visibility(target:Target,now:Date,home:LatLon){
   const b=bodyTopo(target,now,home);const sun=target==='Sol'?b:bodyTopo('Sol',now,home);const rs=riseSet(target,now,home,true); // próximo nascer/pôr (esconde o de amanhã antes)
   if(b.el<0)return{above:false,visible:false,text:`Abaixo do horizonte${rs.rise&&rs.rise>now?` · nasce às ${fmtHM(rs.rise)}`:''}`};
@@ -24,7 +16,12 @@ export function visibility(target:Target,now:Date,home:LatLon){
 }
 export default function SkyChart({target,now,home,minEl}:{target:Target;now:Date;home:LatLon;minEl:number}){
   const dayKey=now.toDateString();
-  const curves=useMemo(()=>({Sol:curve('Sol',now,home),Lua:curve('Lua',now,home)}),[dayKey,home]); // eslint-disable-line
+  // Só a parte de cima do horizonte: pontas em cima da linha, sem cortes soltos no céu
+  // (a razão está documentada em src/lib/skyPath.ts).
+  const curves=useMemo(()=>({
+    Sol:dayArcs('Sol',now,home).map((a)=>({d:arcPoints(a),here:now.getTime()>=a.from&&now.getTime()<=a.to})),
+    Lua:dayArcs('Lua',now,home).map((a)=>({d:arcPoints(a),here:now.getTime()>=a.from&&now.getTime()<=a.to})),
+  }),[dayKey,home]); // eslint-disable-line
   const bodies=(['Sol','Lua'] as Target[]).map((t)=>({t,b:bodyTopo(t,now,home),v:visibility(t,now,home)}));
   const color=(t:Target)=>t==='Sol'?'hsl(var(--primary))':'hsl(var(--chart-2))';
   return(
@@ -42,7 +39,7 @@ export default function SkyChart({target,now,home,minEl}:{target:Target;now:Date
         <line x1={0} x2={W} y1={Y(0)} y2={Y(0)} stroke="hsl(var(--foreground))" strokeOpacity={0.6} />
         {minEl>0&&<rect x={0} y={Y(minEl)} width={W} height={Y(0)-Y(minEl)} fill="hsl(var(--destructive))" fillOpacity={0.08} />}
         {minEl>0&&<line x1={0} x2={W} y1={Y(minEl)} y2={Y(minEl)} stroke="hsl(var(--destructive))" strokeOpacity={0.7} strokeDasharray="6 3" />}
-        {(['Sol','Lua'] as Target[]).map((t)=>curves[t].map((pts,i)=>(<polyline key={`${t}${i}`} points={pts} fill="none" stroke={color(t)} strokeOpacity={t===target?0.8:0.35} strokeWidth={1.5} strokeDasharray="4 4" />)))}
+        {(['Sol','Lua'] as Target[]).map((t)=>curves[t].map((c,i)=>(<polyline key={`${t}${i}`} points={c.d} fill="none" stroke={color(t)} strokeOpacity={(t===target?0.8:0.35)*(c.here?1:0.45)} strokeWidth={1.5} strokeDasharray="4 4" />)))}
         {bodies.map(({t,b})=>(<g key={t} opacity={b.el<0?0.45:1}><circle cx={X(b.az)} cy={Y(Math.max(b.el,ALT_MIN+2))} r={t===target?9:6} fill={color(t)} stroke="hsl(var(--background))" strokeWidth={2} /><text x={X(b.az)+12} y={Y(Math.max(b.el,ALT_MIN+2))+4} fontSize={11} fill="hsl(var(--foreground))">{t} {fmtNum(b.el,1)}°</text></g>))}
         {['N','NE','E','SE','S','SO','O','NO','N'].map((d,i)=>(<text key={i} x={Math.min(Math.max(X(i*45),6),W-6)} y={H+14} fontSize={11} textAnchor="middle" fill="hsl(var(--muted-foreground))">{d}</text>))}
       </svg>
