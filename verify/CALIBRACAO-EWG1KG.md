@@ -132,3 +132,67 @@ sistemático acima de ~20 s (a cauda é a quantização do minuto).
 | **Base de dados (Neon)** | SQL Editor → `SELECT icao24, callsign, seen_at, latitude, longitude, altitude_m, track, speed FROM aircraft_sightings ORDER BY seen_at;` → exportar CSV/JSON | `seen_at` ao segundo + `icao24` único → growth, piso de 60 m, 0,3·v e viés temporal, sem a quantização do minuto |
 | **Modo calibração na app** (a implementar) | fixos consecutivos (~10 s) de cada avião no espelho local | o regime curto (10–60 s), que é o que a app usa para prever trânsitos |
 | **Registo de previsões + resultado** (a implementar) | por cada candidato: sep previsto, errDeg, idade do fixo, range e um "vi / não vi" | taxa de falsos alarmes vs deteções por banda de confiança (só há 1 caso rotulado: esta foto) |
+
+---
+
+# Segunda vaga: EXIF completo + export da base de dados
+
+## EXIF (Olympus E-M1 Mark III, OM 150-600 @ 473 mm, f/7.1, 1/1000 s, ISO 320)
+
+O que o EXIF resolve:
+
+| Campo | Valor | Consequência |
+|---|---|---|
+| `DateTimeOriginal` (as duas frames) | **2026:12:23 18:38:35** | as duas frames são do **mesmo segundo** → Δt < 1 s (resolução do relógio) |
+| `OffsetTimeOriginal` | **+00:00** | UTC confirmado — a hora local de Lisboa no inverno é UTC, sem ambiguidade |
+| `FocalLength` / sensor | 473 mm / m4/3 (17,3 mm em 5240 px) | escala ótica **1,4397″/px** a resolução cheia |
+| Upload (5240 px → 3200 px) | factor 0,6107 | escala ótica na imagem medida = **2,3575″/px** |
+| Escala medida com a Lua | 2,3220″/px | **−1,51 %** → as duas concordam; a diferença é *blooming* do limbo saturado (a Lua aparece ~2 % maior que a geometria) |
+| `Focus Distance` | 15 257 m | **não utilizável**: é o batente de ∞ da lente (a 15 km o avião teria 7,6 m de comprimento, e a hiperfocal a 473 mm/f7,1 é 2,1 km — tudo além disso está em foco) |
+
+Consequências numéricas (escala ótica, mais correta que a régua lunar):
+
+| Grandeza | Régua da Lua | Escala ótica |
+|---|---|---|
+| Separação frame A | 2,41′ | **2,45′** |
+| Separação frame B | 1,67′ | **1,71′** |
+| Deslocamento entre frames | 4,06′ | **4,12′** |
+| Impacto no centro | 0,246′ | **0,250′** |
+
+E o teste que fecha a coerência: com Δt < 1 s e 4,12′ de deslocamento, a taxa angular é
+≥ 0,069°/s; o modelo prevê **0,222°/s** a 34 km com rumo 39° → **Δt ≈ 0,31 s**, compatível
+com uma rajada sub-segundo. Distância e rumo do avião da foto ficam assim confirmados
+por dois caminhos independentes (tamanho angular + taxa angular).
+
+## Export da base de dados (Neon, `seen_at` ao milissegundo)
+
+5 731 fixos · 1 789 aeronaves · **773 pares** · Δt mediana 303 s. Reproduzir:
+
+```
+npx tsx verify/calibBacktest.ts <export-neondb.json> --obs 38.7535,-8.9565,60
+```
+
+| Grupo | n | erro real (mediana) | p90 | modelo p90 | razão | cobertura |
+|---|---|---|---|---|---|---|
+| Todos | 773 | 839 m | 74,3 km | 20,7 km | 0,53× | 60 % |
+| **Rumo estável (≤2°)** | **385** | **185 m** | **685 m** | 1,29 km | **0,31×** | **96 %** |
+| Δrume 2–10° | 46 | 1,4 km | 6,9 km | 9,2 km | 0,78× | 65 % |
+| Manobra (>10°) | 342 | 28,3 km | 97,0 km | 21,2 km | 2,72× | 18 % |
+
+**Cadeia de tempo**: δ mediana **−7 s**, média −29 s, p5/p95 −90/+29 s → sem viés
+apreciável (o desvio mediano de −7 s é 2 % do intervalo de 300 s).
+
+Afinar o growth com esta amostra (só rumo estável): **3 m/s → 96 %**, 2 m/s → 94 %,
+1,5 m/s → 89 %. Confirma a decisão de **manter 3 m/s**: apertar para 2 m/s já custa
+cobertura, e a 1,5 m/s começar-se-ia a esconder trânsitos reais.
+
+## O que a base NÃO trouxe
+
+No dia 23/12 só há dois lotes de recolha (12:14 e 20:49) — **nada perto das 18:38**. O
+coletor só guarda aviões que podiam alinhar em ±150 s do instante da recolha, e às 18:38
+não houve recolha. **A identificação do avião da foto continua em aberto.**
+
+Nota de expectativa: o erro transversal p90 do voo recto é **685 m** — um desvio de
+**226 m** (o resíduo da foto) está **bem dentro** da dispersão normal de aeronaves no
+mesmo corredor. Ou seja: "era outro avião, na mesma aerovia, 0,2 NM ao lado" é
+estatisticamente banal — não é uma coincidência forçada.
