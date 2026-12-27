@@ -43,9 +43,17 @@ export default function Now() {
         <Stat label="Diâmetro aparente" value={`${fmtNum(b.diamDeg, 3)}°`} sub={`${fmtNum(b.diamDeg * 60, 1)}′ · ${fmtNum(b.distKm, 0)} km`} />
         <div className="rounded-xl border border-border bg-card p-4">
           <div className="text-xs uppercase tracking-wide text-muted-foreground">Nascer / Pôr</div>
-          <div className="mt-1 flex items-center gap-3 font-mono text-xl font-semibold">
-            <span className="flex items-center gap-1"><Sunrise className="h-4 w-4 text-primary" />{fmtHM(rs.rise)}</span>
-            <span className="flex items-center gap-1"><Sunset className="h-4 w-4 text-primary" />{fmtHM(rs.set)}</span>
+          {/* Empilhado: lado a lado, num cartão de meia largura no telemóvel, a hora do
+              pôr ficava cortada ("07:5…"). Uma linha por valor nunca transborda. */}
+          <div className="mt-1 space-y-0.5 font-mono text-lg font-semibold tabular-nums leading-tight">
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <Sunrise className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+              <span className="sr-only">Nascer</span>{fmtHM(rs.rise)}
+            </div>
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <Sunset className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+              <span className="sr-only">Pôr</span>{fmtHM(rs.set)}
+            </div>
           </div>
         </div>
         {moon && (
