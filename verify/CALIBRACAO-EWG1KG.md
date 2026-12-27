@@ -189,10 +189,14 @@ npx tsx verify/calibBacktest.ts <export-neondb.json> --obs 38.7535,-8.9565,60
 
 | Grupo | n | erro real (mediana) | p90 | modelo p90 | razão | cobertura |
 |---|---|---|---|---|---|---|
-| Todos | 816 | 2,17 km | 82,3 km | 20,5 km | 1,04× | 49 % |
-| **Rumo estável (≤2°)** | **422** | **211 m** | **3,59 km** | 1,27 km | **0,38×** | **80 %** |
-| Δrume 2–10° | 48 | 3,6 km | 13,4 km | 9,2 km | 1,07× | 46 % |
-| Manobra (>10°) | 346 | 36,7 km | 108 km | 21,2 km | 3,29× | 12 % |
+| Todos | 816 | 2,95 km | 83,1 km | 20,5 km | 1,45× | 41 % |
+| **Rumo estável (≤2°)** | **422** | **413 m** | **4,43 km** | 1,27 km | **0,62×** | **66 %** |
+| Δrume 2–10° | 48 | 4,3 km | 14,1 km | 9,2 km | 1,26× | 40 % |
+| Manobra (>10°) | 346 | 37,4 km | 109 km | 21,2 km | 3,33× | 12 % |
+
+> **Revisto outra vez a 2026-12-27** (ver *Terceira vaga*, mais abaixo): com hora exata o δ
+> passou a ser **0** — o ajuste livre de ±5 s estava a absorver o erro (a 205 m/s, 1 s = 205 m).
+> A cobertura do voo reto a 300 s caiu de 80 % para **66 %**. É este o número válido.
 
 **Cadeia de tempo**: δ mediana **−5 s**, média −2,2 s, p5/p95 **−5/+5 s** → a janela
 ±5 s esgota-se, ou seja: com hora exata não há desvio de relógio detetável. É o resultado
@@ -319,3 +323,71 @@ Com uma sessão de 10 min num dia movimentado saem ~2 000 fixos e ~200 pares de 
 suficiente para responder à única pergunta que falta: **a banda de 60 s do `errorModel`
 cobre o erro real no horizonte que a app usa?** A resposta muda (ou não) o `growth` e o
 piso de 60 m, com dados, não com opinião.
+
+---
+
+# Terceira vaga: a primeira sessão de calibração (506 fixos a 10 s)
+
+Sessão real de **8,3 min** (2026-12-27, 19:14:57 → 19:23:15 UTC), feita com o painel novo:
+**506 fixos · 17 aeronaves · intervalo mediano 10,3 s** (p10 9,8 / p90 10,8) · mediana de
+32 fixos por aeronave. O modo calibração funcionou exatamente como desenhado.
+
+```
+npx tsx verify/calibBacktest.ts fixos-calibracao-2026-12-27.json --obs 38.7535,-8.9565,60
+```
+
+## Correção que estes dados obrigaram a fazer
+
+O harness procurava o δ em ±5 s mesmo com hora exata. A 205 m/s, 1 s de δ são **205 m de
+movimento** — a 10 s de intervalo isso é *o erro todo*, e o ajuste limitava-se a escolher o
+instante que calhava melhor. Efeito: a cobertura do voo reto nestes dados subia de **83 %**
+para **100 %** — fantasia. Corrigido: com hora exata, **δ = 0**. E confirma-se que não há
+desvio de relógio nenhum: p5/p95 = 0/0 s em todos os 480 pares.
+
+## Pares consecutivos (Δt 10,3 s — o regime da app)
+
+| Grupo | n | real mediana | real p90 | modelo mediana | razão | cobertura |
+|---|---|---|---|---|---|---|
+| Todos | 480 | 66 m | 230 m | 134 m | 0,43× | 86 % |
+| **Rumo estável (≤2°)** | **404** | **53 m** | **174 m** | 133 m | **0,40×** | **83 %** |
+| Δrume 2–10° | 36 | 96 m | 157 m | 348 m | 0,35× | 100 % |
+| Manobra (>10°) | 40 | 256 m | 334 m | 354 m | 0,71× | 100 % |
+
+Nos 10 s o modelo é **2,5× conservador na mediana** (133 m vs 53 m) e cobre 83 % — o
+problema não é a mediana, é a cauda.
+
+## O número que faltava: erro por horizonte
+
+Um fixo projetado para H segundos à frente, contra o fixo real desse instante (rumo estável,
+n = 2 241 pares). É o caso da app, que extrapola **idade do fixo + horizonte** (o growth usa a
+soma dos dois):
+
+| H | n | real mediana | real p90 | modelo mediana | modelo p90 | cobertura | escala p/ 90 % |
+|---|---|---|---|---|---|---|---|
+| 10 s | 386 | 53 m | 173 m | 133 m | 163 m | 84 % | 1,22× |
+| 20 s | 359 | 53 m | 159 m | 164 m | 194 m | 92 % | 0,90× |
+| 30 s | 339 | 77 m | 230 m | 195 m | 225 m | 87 % | 1,16× |
+| 45 s | 309 | 106 m | 296 m | 227 m | 256 m | 83 % | 1,26× |
+| **60 s** | 283 | **118 m** | **373 m** | 258 m | 288 m | **81 %** | **1,44×** |
+| 90 s | 242 | 185 m | 581 m | 323 m | 352 m | 71 % | 1,87× |
+| 120 s | 191 | 285 m | 1 016 m | 413 m | 442 m | 66 % | 2,50× |
+| 180 s | 132 | 398 m | 1 935 m | 540 m | 567 m | 55 % | 3,64× |
+
+## A conclusão que isto força
+
+O `errorModel` é um estimador de **mediana** (é 2–2,5× maior que o erro mediano real) usado
+como se fosse uma **cota de confiança**. Por isso:
+
+1. **Nunca chega a 95 %**: a cobertura do voo reto fica entre 66 % e 92 %, em qualquer
+   horizonte. A banda do modelo é estreita (p90/mediana = 1,12); a realidade tem cauda
+   (p90/mediana ≈ 3).
+2. **O caso de 23/12 deixa de ser um mistério**: 371 m de desvio a ~65 s de extrapolação é
+   *exatamente* o p90 medido aos 60 s (373 m). A app acertou na mediana e ficou ~1σ curta na
+   cauda — não estava avariada, estava a ser usada no limite do que o modelo promete.
+3. **Duas saídas honestas**:
+   - **alargar a banda** ~1,44× (aos 60 s a cobertura ia de 81 % para 90 %). Custo: uma coroa
+     de alguns minutos de arco a mais com aviões em "confiança baixa"; **não** dispara mais
+     alarmes (o `AlarmOverlay` só toca com `confidence !== 'baixa'` e `entry !== null`);
+   - **ou corrigir a linguagem**: a banda é "erro típico", não "limite". Menos honesto na UI.
+4. A cauda aos 180 s (p90 1,9 km, cobertura 55 %) não muda nada na app — `FIX_AGE_MAX_S = 60`
+   impede qualquer extrapolação dessa ordem ao vivo.

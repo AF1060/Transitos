@@ -100,6 +100,12 @@ base de dados), no painel *Calibração* da página Aviões:
   `verify/CALIBRACAO-EWG1KG.md`.
 - Testes: `verify/predLogCheck.ts` (P1–P6, C1–C3 e um teste de **integração** C4 que corre
   o backtest sobre um fixture exportado e exige Δt ≈ 10 s).
+- **Primeira sessão real** (2026-12-27, 8,3 min): **506 fixos · 17 aeronaves · intervalo
+  mediano 10,3 s**. Nos 10 s o erro real é **53 m** (banda do modelo: 133 m) com **83 %** de
+  cobertura; aos 60 s o real p90 é **373 m** contra 288 m de banda (**81 %**), aos 120 s
+  **66 %**. Conclusão: o `errorModel` é um estimador de **mediana** (2–2,5× conservador) a
+  ser usado como cota — nunca chega aos 95 %. O desvio de 371 m do caso de 23/12 é
+  exatamente o p90 aos 60 s. Detalhe em `verify/CALIBRACAO-EWG1KG.md` §Terceira vaga.
 
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
