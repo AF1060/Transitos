@@ -23,6 +23,14 @@
  *   - o piso de ruído (60 m) e o termo 0,3·v;
  *   - a cadeia de tempo (δ sistemático entre previsão e realidade).
  *
+ * Duas fontes de hora, dois tratamentos do δ: o export da app tem o minuto truncado (o
+ * instante verdadeiro está em [t, t+60) → δ em ±60 s e Δt mínimo de 20 s); o export da
+ * base/modo calibração tem segundos/ms → **δ = 0** e Δt mínimo de 5 s. Com hora exata, um
+ * δ livre de ±5 s absorvia o próprio erro (1 s a 205 m/s = 205 m).
+ *
+ * Além dos pares consecutivos, imprime o **erro por horizonte** (1 fixo projetado para
+ * H = 10…180 s à frente) — o caso da app, que extrapola idade do fixo + horizonte.
+ *
  * Uso:  npx tsx verify/calibBacktest.ts <ficheiro.json|ficheiro.csv> [--obs lat,lon,alt]
  *       (o observador serve só para converter erro em graus; por omissão 38.7535,-8.9565,60)
  */
@@ -117,7 +125,10 @@ function main() {
   // instante verdadeiro está em [t, t+60). A janela antiga (±90 s) era larga de mais: em
   // dados exatos ia buscar o movimento real do avião e zerava o erro (δ ≈ Δt), escondendo
   // o que se quer medir.
-  const DELTA_MAX_S = exact ? 5 : 60;
+  // Com hora exata o δ tem de ser 0: a 205 m/s, 1 s de δ vale 205 m — a 10 s de intervalo
+  // isso é o erro TODO, e o ajuste livre limitava-se a "escolher" o instante que calhava
+  // melhor. O δ só existe para absorver a truncagem ao minuto do export da app.
+  const DELTA_MAX_S = exact ? 0 : 60;
   const by = new Map<string, Fix[]>();
   for (const f of fixes) { if (!by.has(f.key)) by.set(f.key, []); by.get(f.key)!.push(f); }
   console.log(`Fonte: ${path}\n  ${fixes.length} fixos · ${by.size} aeronaves · ${source}\n`);
@@ -176,6 +187,56 @@ function main() {
       console.log(`  growth=${g} m/s → ${((100 * cov) / straight.length).toFixed(0)}%`);
     }
     console.log('  (>95 % = seguro apertar; <90 % = a banda começaria a esconder trânsitos reais)');
+  }
+
+  // ── Horizonte: 1 fixo → H segundos depois ───────────────────────────────────
+  // Os pares consecutivos só medem o Δt da fonte. O que a app faz é extrapolar um fixo
+  // até 60 s (limite de idade) MAIS até 600 s de horizonte — e o que conta é o tempo
+  // TOTAL de extrapolação (o growth do errorModel usa idade+dt). Com uma sessão de
+  // calibração a 10 s é possível medir exatamente isso: para cada fixo projeta-se para
+  // H segundos à frente e compara-se com o fixo real mais próximo desse instante.
+  const HORIZONS = [10, 20, 30, 45, 60, 90, 120, 180];
+  const byKey = by;
+  type HRec = { h: number; err: number; model: number; dTrack: number };
+  const hrecs: HRec[] = [];
+  for (const v of byKey.values()) {
+    for (let i = 0; i < v.length; i++) {
+      const a = v[i];
+      const p: Plane = { icao24: 'x', callsign: a.key, country: 'PT', posTime: a.tMs / 1000,
+        lat: a.lat, lon: a.lon, altM: a.altM, velocity: a.speed, track: a.track, vrate: 0 };
+      for (const h of HORIZONS) {
+        const target = a.tMs + h * 1000;
+        // primeiro fixo dentro de ±20 % do horizonte (mín. 2 s de folga)
+        const tol = Math.max(2000, h * 200);
+        const b = v.slice(i + 1).find((f) => Math.abs(f.tMs - target) <= tol);
+        if (!b) continue;
+        const pr = planeAt(p, b.tMs);
+        const err = haversineKm({ lat: pr.lat, lon: pr.lon }, { lat: b.lat, lon: b.lon }) * 1000;
+        if (!Number.isFinite(err) || err > 50_000) continue;
+        const rangeKm = Math.max(1, haversineKm(OBS, { lat: b.lat, lon: b.lon }));
+        const dTrack = Math.abs(((b.track - a.track + 540) % 360) - 180);
+        const m = errorModel((b.tMs - a.tMs) / 1000, a.speed, rangeKm, 0, false);
+        hrecs.push({ h, err, model: (m.errDeg * Math.PI / 180) * rangeKm * 1000, dTrack });
+      }
+    }
+  }
+  const hs = hrecs.filter((r) => r.dTrack <= 2);
+  if (hs.length) {
+    console.log(`\nERRO POR HORIZONTE (1 fixo → H s à frente · rumo estável, n=${hs.length})`);
+    console.log('   H      n   real med   real p90   modelo med   modelo p90   cobertura   escala p/ 90%');
+    for (const h of HORIZONS) {
+      const g = hs.filter((r) => r.h === h).sort((a, b) => a.err - b.err);
+      if (g.length < 5) continue;
+      const e = g.map((r) => r.err), mo = g.map((r) => r.model);
+      const cov = g.filter((r) => r.err <= r.model).length / g.length;
+      const f = (x: number) => `${Math.round(x)} m`.padStart(9);
+      // Quanto é preciso multiplicar a banda para cobrir 90 % dos casos reais?
+      const ratios = g.map((r) => r.err / Math.max(1, r.model)).sort((a, b) => a - b);
+      console.log(`  ${String(h).padStart(3)} s ${String(g.length).padStart(5)} ${f(q(e, 0.5))} ${f(q(e, 0.9))} `
+        + `${f(q(mo, 0.5))} ${f(q(mo, 0.9))} ${(100 * cov).toFixed(0).padStart(7)}%`
+        + `${q(ratios, 0.9).toFixed(2).padStart(14)}×`);
+    }
+    console.log('  (o caso real da app é idade do fixo + horizonte; o growth usa a soma dos dois)');
   }
 }
 
