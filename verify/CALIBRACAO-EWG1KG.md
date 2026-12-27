@@ -81,3 +81,54 @@ Silhueta do avião: 60×44 px = 2,32′×1,70′ (a 34,5 km a envergadura máxim
   (originais do utilizador); os valores medidos estão na tabela acima.
 - Trilho: track log FlightAware copiado para o cálculo (34 pontos; janela usada
   18:37:24–18:39:58).
+
+---
+
+# Calibração do `errorModel` com dados reais (`verify/calibBacktest.ts`)
+
+Primeira medição do modelo de incerteza contra a realidade, com **386 fixos reais**
+(5 dias, 239 aeronaves, 147 pares consecutivos). Reproduzir:
+
+```
+npx tsx verify/calibBacktest.ts <export-da-app.json|export-da-bd.csv> --obs 38.7535,-8.9565,60
+```
+
+## O que se mede
+
+Para cada par de fixos da mesma aeronave: previsão com `planeAt` (extrapolação de
+rumo/velocidade) vs posição real do fixo seguinte, com um desvio temporal δ ajustado
+para absorver a quantização do timestamp. Resultado comparado com a banda do
+`errorModel` (60 m + 0,3·v + growth·Δt).
+
+## Resultados (export da app; Δt mediana 300 s)
+
+| Grupo | n | erro real (mediana) | p90 | modelo p90 | razão | cobertura |
+|---|---|---|---|---|---|---|
+| Todos | 147 | 721 m | 31,3 km | 9,0 km | 0,48× | 71 % |
+| **Rumo estável (≤2°)** | **75** | **363 m** | **633 m** | 1,21 km | **0,33×** | **99 %** |
+| Δrume 2–10° | 14 | 2,5 km | 6,7 km | 9,0 km | 0,70× | 71 % |
+| Manobra (>10°) | 58 | 13,4 km | 40,4 km | 9,0 km | 1,65× | 34 % |
+
+**Cadeia de tempo**: δ mediana −15 s, média −18 s, p5/p95 −90/+87 s → sem viés
+sistemático acima de ~20 s (a cauda é a quantização do minuto).
+
+## Conclusões
+
+1. **O ramo de voo recto (growth 3 m/s) está validado**: cobre 99 % dos casos reais e é
+   ~1,7× mais largo que a realidade na mediana. Conservador, do lado certo.
+2. Apertar o growth **reduziria candidatos falsos**: 2 m/s cobre 95 %, 1,5 m/s cobre 84 %.
+   Recomendação atual: **manter 3 m/s** (o ruído ganho não paga o risco de esconder um
+   trânsito real). Fica medido, não opinado.
+3. **O ramo de manobra só serve para manobras já detetadas**: manobras imprevistas
+   dominam a cauda (80 % dos pares de 5 min erram mais que um disco). É a justificação
+   quantitativa do limite de 60 s de idade do fixo e do horizonte de 600 s.
+4. **Limite desta calibração**: os fixos têm 5–13 min de intervalo, por isso mede-se bem
+   o horizonte longo e **não** o regime de 10–60 s que a app usa a sério.
+
+## Como recolher os dados que faltam
+
+| Fonte | Como | O que calibra |
+|---|---|---|
+| **Base de dados (Neon)** | SQL Editor → `SELECT icao24, callsign, seen_at, latitude, longitude, altitude_m, track, speed FROM aircraft_sightings ORDER BY seen_at;` → exportar CSV/JSON | `seen_at` ao segundo + `icao24` único → growth, piso de 60 m, 0,3·v e viés temporal, sem a quantização do minuto |
+| **Modo calibração na app** (a implementar) | fixos consecutivos (~10 s) de cada avião no espelho local | o regime curto (10–60 s), que é o que a app usa para prever trânsitos |
+| **Registo de previsões + resultado** (a implementar) | por cada candidato: sep previsto, errDeg, idade do fixo, range e um "vi / não vi" | taxa de falsos alarmes vs deteções por banda de confiança (só há 1 caso rotulado: esta foto) |
