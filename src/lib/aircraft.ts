@@ -145,6 +145,22 @@ function withBand(p: Plane, home: LatLon, target: Target, sites: AltSite[], frac
     return { ...a, band };
   });
 }
+/**
+ * Instante em que o avião chega ao chão, extrapolando o `vrate` do fixo. `null` = não está a
+ * descer (a altitude linear não o põe no chão). `groundKm` = altura do observador (km) — a
+ * melhor referência de terreno que temos sem mapa de elevação.
+ *
+ * Sem isto, um avião em aproximação era extrapolado a 250 m/s **ao nível do mar** durante os
+ * 10 minutos da janela (`planeAt` satura em 0): depois de aterrar continuava a deslizar ~30 km
+ * pelo chão e aparecia como candidato a tapar o Sol baixo — a "notificação a 10 minutos de um
+ * avião a aterrar".
+ */
+export function touchdownMs(p: Plane, groundKm: number): number | null {
+  const aglM = p.altM - groundKm * 1000; // metros acima do observador
+  if (aglM <= 0) return p.posTime * 1000; // já está em terra
+  if (p.vrate > -0.05) return null; // não desce (ou desce devagar demais para importar)
+  return p.posTime * 1000 + (aglM / -p.vrate) * 1000;
+}
 export function planeAt(p: Plane, t: number): LatLon & { altKm: number } {
   const dt = t / 1000 - p.posTime;
   let pos: LatLon;
@@ -196,19 +212,24 @@ export function predict(p: Plane, home: LatLon, target: Target, now: number, max
   // mas não se prevê. (A confiança da amostra fica em `trust`, P5.)
   const ageS = (now - p.posTime * 1000) / 1000;
   if (ageS > FIX_AGE_MAX_S) return null;
+  // Um avião que aterra durante a janela deixa de existir como alvo: a previsão acaba no
+  // momento em que toca no chão (e um avião já em terra não é previsto de todo).
+  const hKm = obsHeightKm(home);
+  const tEnd = Math.min(now + horizonS * 1000, touchdownMs(p, hKm) ?? Infinity);
+  if (!(tEnd > now)) return null;
   const body0 = bodyTopo(target, new Date(now), home);
-  const bodyEnd = bodyTopo(target, new Date(now + horizonS * 1000), home);
+  const bodyEnd = bodyTopo(target, new Date(tEnd), home);
   // Só desiste se o corpo está baixo AGORA e também no fim da janela: um corpo que nasce
   // ou mergulha dentro dos próximos minutos continua a ser considerado (antes checkava-se
   // só `now`, suprimindo trânsitos que começavam em minutos sem razão).
   if (body0.el < 0 && bodyEnd.el < 0) return null;
   let best = { sep: Infinity, t: now };
-  for (let t = now; t <= now + horizonS * 1000; t += 1000) {
+  for (let t = now; t <= tEnd; t += 1000) {
     const s = planeOffset(p, t, home, target);
     if (s.body.el < 0) continue; // corpo abaixo do horizonte nesse instante não serve
     if (s.sep < best.sep) best = { sep: s.sep, t };
   }
-  const coarseT = best.t, tMax = now + horizonS * 1000;
+  const coarseT = best.t, tMax = tEnd;
   for (let t = Math.max(now, coarseT - 1000); t <= Math.min(tMax, coarseT + 1000); t += 50) {
     const s = planeOffset(p, t, home, target);
     if (s.body.el < 0) continue;
@@ -231,12 +252,16 @@ export function predict(p: Plane, home: LatLon, target: Target, now: number, max
   const r = at.body.radiusDeg;
   const errFor = (t: number, rangeKm: number) => errorModel((t - now) / 1000, p.velocity, rangeKm, ageS, p.maneuvering);
   const { errDeg, errS } = errFor(best.t, at.range);
-  const alternatives = withBand(p, home, target, pickAlternatives(centerSites(p, home, target, now, horizonS, maxKm)), offsetFrac);
+  const alternatives = withBand(
+    p, home, target,
+    pickAlternatives(centerSites(p, home, target, now, Math.max(1, (tEnd - now) / 1000), maxKm)),
+    offsetFrac,
+  );
   // P5: a classe "perto/possível" é incerteza-consciente (sep ≤ r + Δ) em vez da
   // margem fixa de 2°; trânsito continua a ser só o nominal (sep ≤ r).
   if (best.sep > r + errDeg && alternatives.length === 0) return null;
   let entry: number | null = null, exit: number | null = null, marginEntry: number | null = null;
-  for (let t = best.t - 120_000; t <= best.t + 120_000; t += 50) {
+  for (let t = best.t - 120_000; t <= Math.min(best.t + 120_000, tEnd); t += 50) {
     if (t < now - 5000) continue;
     const s = planeOffset(p, t, home, target);
     if (s.body.el < 0) continue;

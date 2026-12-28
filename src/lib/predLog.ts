@@ -167,6 +167,21 @@ export function isInteresting(p: PlanePrediction): boolean {
   return isNearDisc(p);
 }
 
+/**
+ * Antecedência com que uma passagem entra no registo: 3 minutos.
+ *
+ * A previsão de um avião a 10 minutos ainda anda dezenas de segundos a cada fixo novo — e um
+ * avião em aproximação pode aterrar (ou ser vetorado) pelo caminho. Registar nessa altura
+ * enchia o painel de perguntas sobre voos que nunca chegariam a passar, e guardava o retrato
+ * menos preciso da passagem. Aos 3 minutos já há o que responder, e é o regime (fixo de
+ * 10–60 s) que o registo existe para medir.
+ */
+export const RECORD_LEAD_S = 180;
+
+/** Vale a pena registar agora? Perto do disco **e** com a passagem à porta. */
+export const shouldRecord = (p: PlanePrediction, now: number) =>
+  isInteresting(p) && (p.entry ?? p.closest) - now <= RECORD_LEAD_S * 1000;
+
 function isEntry(v: unknown): v is PredLogEntry {
   if (!v || typeof v !== 'object') return false;
   const o = v as Record<string, unknown>;

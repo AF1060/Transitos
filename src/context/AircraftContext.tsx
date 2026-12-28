@@ -2,7 +2,7 @@ import { recordPlanes } from '../lib/sightings';
 import { createContext, useContext, useEffect, useMemo, useState, ReactNode } from 'react';
 import { getAircraft } from '../lib/apiClient';
 import { CALIB_EVENT, CALIB_POLL_MS, calib, calibIsActive } from '../lib/calib';
-import { entryFrom, isInteresting, predLog } from '../lib/predLog';
+import { entryFrom, predLog, shouldRecord } from '../lib/predLog';
 import { useApp } from './AppContext';
 import { predict, turnRate, wrapDeg, Plane, PlanePrediction } from '../lib/aircraft';
 
@@ -212,7 +212,7 @@ export function AircraftProvider({ children }: { children: ReactNode }) {
     const at = Date.now();
     predLog.record(
       predictions
-        .filter((p) => isInteresting(p))
+        .filter((p) => shouldRecord(p, at))
         .map((p) => entryFrom(p, home, target, settings, at)),
     );
   }, [predictions, watching, paused, home, target, settings]);
