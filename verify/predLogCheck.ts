@@ -7,6 +7,7 @@
  *   P3  `answer` guarda o resultado sem tocar no resto;
  *   P4  tecto de MAX_ENTRIES com as linhas mais recentes a sobreviver;
  *   P5  CSV/JSON: ida-e-volta (parsePredLog) sem perder o fixo;
+ *   P7  a chave do alarme é estável durante uma passagem (um aviso, não um por minuto);
  *   P6  `isInteresting` filtra o que não chega perto do disco — inclui o caso "a 114° do
  *       disco, a levantar do aeroporto", que antes entrava só por haver um local
  *       alternativo ao alcance de condução;
@@ -19,7 +20,7 @@
  */
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { isNearDisc, type Plane, type PlanePrediction } from '../src/lib/aircraft';
+import { aircraftAlarmKey, isNearDisc, type Plane, type PlanePrediction } from '../src/lib/aircraft';
 import {
   createPredLog, entryFrom, isInteresting, memoryKV, predLogCsv, predLogJson, parsePredLog,
   MAX_ENTRIES, PREDLOG_EVENT,
@@ -64,24 +65,49 @@ const e1b = entryFrom(pred({ closest: T0 + 50_000, entry: T0 + 49_000 }), HOME, 
 ok(log.record([e1b]) === 0, 'P2 mesma passagem 20 s depois → não duplica');
 const other = entryFrom(pred({ plane: plane({ icao24: '4caf01', callsign: 'RYR1AB' }) }), HOME, 'Lua', SETTINGS, T0);
 ok(log.record([other]) === 1, 'P2 outro avião entra');
-const far = entryFrom(pred({ closest: T0 + 120_000, entry: T0 + 119_000 }), HOME, 'Lua', SETTINGS, T0);
-ok(log.record([far]) === 1, 'P2 mesmo avião 90 s depois → passagem nova');
+// A estimativa afina-se a cada fixo: aos 90 s o `closest` já derivou 120 s. Antes isto
+// criava uma linha NOVA para o mesmo avião (o utilizador via "várias previsões do mesmo
+// avião, com diferentes graus"). Agora é a mesma passagem.
+const drift = entryFrom(pred({ closest: T0 + 120_000, entry: T0 + 119_000, minSep: 0.42 }), HOME, 'Lua', SETTINGS, T0 + 90_000);
+ok(log.record([drift]) === 0, 'P2 mesmo avião 90 s depois, com a hora prevista a derivar 120 s → NÃO é passagem nova');
+ok(log.load().length === 2, `P2 continua com ${log.load().length} linhas (esperado 2)`);
 const sol = entryFrom(pred(), HOME, 'Sol', SETTINGS, T0);
-ok(log.record([sol]) === 1, 'P2 mesmo avião e outra hora → alvo diferente conta como nova passagem');
-ok(log.load().length === 4, `P2 total ${log.load().length} (esperado 4)`);
+ok(log.record([sol]) === 1, 'P2 mesmo avião, outro alvo → passagem nova');
+ok(log.load().length === 3, `P2 total ${log.load().length} (esperado 3)`);
+// Estimativa materialmente diferente (de 8° para entrar no disco) actualiza a linha no
+// lugar: mantém o id (a resposta continua a valer) e não duplica.
+const antes = log.load().find((x) => x.target === 'Lua' && x.icao24 === '4caf00')!;
+const melhor = entryFrom(pred({ minSep: 0.2, entry: T0 + 30_000, closest: T0 + 31_000 }), HOME, 'Lua', SETTINGS, T0 + 120_000);
+ok(log.record([melhor]) === 0, 'P2 estimativa afinal melhor → não cria linha');
+const depois = log.load().find((x) => x.icao24 === '4caf00' && x.target === 'Lua')!;
+ok(depois.minSep === 0.2 && depois.entry === T0 + 30_000, 'P2 a linha passa a mostrar a estimativa nova');
+ok(depois.id === antes.id && depois.createdAt === antes.createdAt, 'P2 mantém id e createdAt (a resposta continua a valer)');
+ok(log.load().length === 3, `P2 sem linhas novas (${log.load().length})`);
+// Passado muito tempo (fora da janela) o mesmo avião é outra passagem.
+const tarde = entryFrom(pred({ closest: T0 + 40 * 60_000 }), HOME, 'Lua', SETTINGS, T0 + 40 * 60_000);
+ok(log.record([tarde]) === 1, 'P2 mesma aeronave 40 min depois → passagem nova');
 
 // ── P3: resposta ─────────────────────────────────────────────────────────────
+const antesDeResponder = log.load().find((x) => x.id === e1.id)!;
 const answered = log.answer(e1.id, 'vi', T0 + 60_000);
 const back1 = answered.find((x) => x.id === e1.id)!;
 ok(back1.outcome === 'vi' && back1.answeredAt === T0 + 60_000, 'P3 guarda resultado e instante');
-ok(back1.fix.lat === e1.fix.lat && back1.closest === e1.closest, 'P3 resposta não altera a previsão');
+ok(
+  back1.fix.lat === antesDeResponder.fix.lat && back1.closest === antesDeResponder.closest && back1.minSep === antesDeResponder.minSep,
+  'P3 resposta não altera a previsão',
+);
 log.answer(e1.id, 'nao-olhei', T0 + 70_000);
 ok(log.load().find((x) => x.id === e1.id)!.outcome === 'nao-olhei', 'P3 pode corrigir a resposta');
 
 // ── P4: tecto ────────────────────────────────────────────────────────────────
 const big = createPredLog(memoryKV());
+// Um avião diferente por linha: a mesma aeronave, registada de 2 em 2 minutos, seria (bem)
+// uma só passagem — o tecto tem de ser testado com passagens distintas.
 for (let i = 0; i < MAX_ENTRIES + 25; i++) {
-  big.record([entryFrom(pred({ closest: T0 + i * 120_000, entry: T0 + i * 120_000 }), HOME, 'Lua', SETTINGS, T0 + i * 1000)]);
+  big.record([entryFrom(
+    pred({ plane: plane({ icao24: `a${i}`, callsign: `VOO${i}` }), closest: T0 + i * 120_000, entry: T0 + i * 120_000 }),
+    HOME, 'Lua', SETTINGS, T0 + i * 1000,
+  )]);
 }
 const kept = big.load();
 ok(kept.length === MAX_ENTRIES, `P4 tecto ${kept.length} = ${MAX_ENTRIES}`);
@@ -120,6 +146,15 @@ ok(!isInteresting(pred({
   alternatives: [{ t: T0, lat: 39, lon: -9, distKm: 12, brg: 40, band: null }],
 })), 'P6 a 114° do disco a levantar do aeroporto, com local alternativo → NÃO interessa');
 ok(isNearDisc(pred()), 'P6 `isNearDisc` concorda com `isInteresting` quando cruza');
+
+// ── P7: uma passagem = um alarme ─────────────────────────────────────────────
+// A chave levava o minuto do instante de entrada; cada afinação que mudasse de minuto
+// disparava som, voz e notificação outra vez para o mesmo avião.
+const k1 = aircraftAlarmKey('4caf00', 'Lua');
+ok(k1 === aircraftAlarmKey('4caf00', 'Lua'), 'P7 a mesma passagem dá sempre a mesma chave');
+ok(k1 === aircraftAlarmKey('4caf00', 'Lua') && k1 !== aircraftAlarmKey('4caf00', 'Sol'), 'P7 a chave muda com o alvo');
+ok(k1 !== aircraftAlarmKey('4caf01', 'Lua'), 'P7 a chave muda com o avião');
+ok(!/\d{6,}/.test(k1), 'P7 a chave já não leva o instante (era isso que a fazia mudar a cada minuto)');
 
 // ── C1/C2/C3: modo calibração ────────────────────────────────────────────────
 let clock = T0;

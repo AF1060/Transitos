@@ -62,8 +62,37 @@ export interface KV { get(k: string): string | null; set(k: string, v: string): 
 const KEY = 'transitos.predlog.v1';
 /** Tecto: ~400 linhas ≈ 250 kB — cabe no localStorage e cobre meses de uso. */
 export const MAX_ENTRIES = 400;
-/** Duas previsões do mesmo avião/alvo a menos de 30 s uma da outra são a MESMA passagem. */
+/**
+ * Mesma passagem: o mesmo avião/alvo, com o momento mais próximo a menos de 30 s — mas
+ * também **tudo o que é registado em sequência** enquanto a previsão está viva.
+ *
+ * O `closest`/`entry` de uma previsão afina-se a cada fixo novo (2 s), e o desvio acumula:
+ * aos 90 s já não cabe na janela dos 30 s e o registo antigo criava uma **linha nova para
+ * o mesmo avião**, com outros graus — o utilizador via a mesma passagem repetida (e era
+ * convidado a responder outra vez). A janela de registo resolve isso: previsões do mesmo
+ * avião/alvo registadas seguidas (`SAME_PASS_WINDOW_MS`) são a mesma passagem.
+ */
 export const SAME_PASS_MS = 30_000;
+/** Enquanto dura uma previsão viva: um avião/alvo não é "outra passagem" dentro disto. */
+export const SAME_PASS_WINDOW_MS = 15 * 60_000;
+
+/** Mesma passagem? Ver `SAME_PASS_MS` / `SAME_PASS_WINDOW_MS`. */
+const samePass = (a: PredLogEntry, b: PredLogEntry) =>
+  a.icao24 === b.icao24 && a.target === b.target &&
+  (Math.abs(a.closest - b.closest) <= SAME_PASS_MS ||
+    Math.abs(a.createdAt - b.createdAt) <= SAME_PASS_WINDOW_MS);
+
+/**
+ * A estimativa mudou o suficiente para valer a pena reescrever a linha? (Graus, entrada no
+ * disco, classe de confiança ou deslocação do instante previsto.) Sem isto, uma linha seria
+ * reescrita a cada 2 s; com isto, só quando há notícia.
+ */
+const materiallyDifferent = (a: PredLogEntry, b: PredLogEntry) =>
+  (a.entry === null) !== (b.entry === null) ||
+  Math.abs(a.minSep - b.minSep) >= 0.5 ||
+  a.confidence !== b.confidence ||
+  Math.abs((a.entry ?? a.closest) - (b.entry ?? b.closest)) >= 20_000 ||
+  Math.abs(a.fixAgeS - b.fixAgeS) >= 30;
 
 export const PREDLOG_EVENT = 'transitos-predlog-changed';
 
@@ -170,18 +199,32 @@ export function createPredLog(kv: KV = browserKV()) {
   };
 
   /**
-   * Acrescenta previsões novas, ignorando as que já existem (mesma passagem:
-   * mesmo avião/alvo e momento mais próximo a menos de 30 s). Devolve quantas
-   * entraram — a UI usa isso para não reescrever o armazenamento a cada 2 s.
+   * Acrescenta previsões novas. A mesma passagem (ver `samePass`) **não** cria linha nova:
+   * se ainda não foi respondida e a estimativa mudou de forma material, a linha existente é
+   * actualizada no lugar (ficam o `id` e o `createdAt`, para a resposta continuar a valer).
+   * Devolve quantas linhas entraram — a UI usa isso para não reescrever o armazenamento a
+   * cada 2 s.
    */
   const record = (incoming: PredLogEntry[]): number => {
     if (!incoming.length) return 0;
-    const list = load();
-    const fresh = incoming.filter((e) =>
-      !list.some((x) => x.icao24 === e.icao24 && x.target === e.target && Math.abs(x.closest - e.closest) <= SAME_PASS_MS));
-    if (!fresh.length) return 0;
-    persist([...list, ...fresh]);
-    return fresh.length;
+    const list = [...load()];
+    let added = 0, touched = false;
+    for (const e of incoming) {
+      const i = list.findIndex((x) => samePass(x, e));
+      if (i < 0) {
+        list.push(e);
+        added++;
+        touched = true;
+        continue;
+      }
+      const old = list[i];
+      if (old.outcome !== null) continue; // já respondida: não se mexe
+      if (!materiallyDifferent(old, e)) continue;
+      list[i] = { ...e, id: old.id, createdAt: old.createdAt, outcome: null, answeredAt: null };
+      touched = true;
+    }
+    if (touched) persist(list);
+    return added;
   };
 
   const answer = (id: string, outcome: Outcome, at = Date.now()): PredLogEntry[] => {

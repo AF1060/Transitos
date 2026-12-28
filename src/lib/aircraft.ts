@@ -37,6 +37,16 @@ export const FIX_AGE_MAX_S = 60;
  */
 export const NEAR_SEP_DEG = 15;
 
+/**
+ * Chave do alarme de um avião: **uma passagem = um aviso**.
+ *
+ * Antes a chave levava o minuto do instante de entrada (`Math.round(entry/60000)`): cada vez
+ * que a estimativa afinava e mudava de minuto, era um alarme novo para o mesmo avião — som,
+ * voz e notificação outra vez, e o banner a reaparecer. A hora prevista pode afinar à
+ * vontade; o aviso já foi dado.
+ */
+export const aircraftAlarmKey = (icao24: string, target: Target) => `air-${icao24}-${target}`;
+
 /** Cruza o disco daqui, ou passa a menos de `NEAR_SEP_DEG` do centro. */
 export const isNearDisc = (p: PlanePrediction) => p.entry !== null || p.minSep <= NEAR_SEP_DEG;
 
