@@ -212,7 +212,7 @@ export function AircraftProvider({ children }: { children: ReactNode }) {
     const at = Date.now();
     predLog.record(
       predictions
-        .filter((p) => isInteresting(p, settings.marginDegrees, settings.maxTravelKm))
+        .filter((p) => isInteresting(p))
         .map((p) => entryFrom(p, home, target, settings, at)),
     );
   }, [predictions, watching, paused, home, target, settings]);

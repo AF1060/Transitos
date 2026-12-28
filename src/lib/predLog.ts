@@ -17,7 +17,7 @@
  * um armazenamento em memória e não precisam de browser.
  */
 
-import type { Plane, PlanePrediction } from './aircraft';
+import { isNearDisc, type Plane, type PlanePrediction } from './aircraft';
 
 export type Outcome = 'vi' | 'nao-vi' | 'nao-olhei';
 export const OUTCOMES: { id: Outcome; label: string }[] = [
@@ -127,10 +127,15 @@ export function entryFrom(
 }
 
 /** Só interessa registar o que chega perto do disco (ou à banda da orla). */
-export function isInteresting(p: PlanePrediction, marginDeg: number, maxTravelKm: number): boolean {
-  if (p.entry !== null) return true;
-  if (p.minSep <= p.radiusDeg + marginDeg) return true;
-  return p.alternatives.some((a) => a.distKm <= maxTravelKm);
+/**
+ * O que merece ser registado (e alarmado): só o que passa perto do disco **daqui**.
+ *
+ * Antes, um local alternativo ao alcance de condução bastava para a previsão entrar — e
+ * isso enchia o registo (e o radar) de aviões a 100° do disco, a levantar de um aeroporto
+ * qualquer, que nunca poderiam cruzar o disco. Ver `NEAR_SEP_DEG` em aircraft.ts.
+ */
+export function isInteresting(p: PlanePrediction): boolean {
+  return isNearDisc(p);
 }
 
 function isEntry(v: unknown): v is PredLogEntry {

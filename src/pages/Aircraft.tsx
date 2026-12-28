@@ -5,7 +5,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/
 import { cn } from '../lib/utils';
 import { useApp } from '../context/AppContext';
 import { useAircraft, RADAR_KM, STALE_MS } from '../context/AircraftContext';
-import { planeAt, planePolar, planeTrack, PlanePrediction } from '../lib/aircraft';
+import { isNearDisc, planeAt, planePolar, planeTrack, PlanePrediction, NEAR_SEP_DEG } from '../lib/aircraft';
+import { PLANE_PATH, RADAR_CARDINALS, radarScreenHeadingDeg, radarXY } from '../lib/radar';
 import { compass } from '../lib/geo';
 import { Navigation } from 'lucide-react';
 import { bodyTopo, fieldOfView } from '../lib/astro';
@@ -28,6 +29,9 @@ export default function Aircraft() {
   const [now, setNow] = useState(Date.now());
   const [obsCount, setObsCount] = useState(0);
   const [obsListOpen, setObsListOpen] = useState(false);
+  // Previsões que só passam frente ao disco nOUTRO local (até `maxTravelKm` km) ficam
+  // escondidas por omissão: um avião a 114° do disco nunca o vai tapar daqui.
+  const [showFar, setShowFar] = useState(false);
   const [obsList, setObsList] = useState<Observation[]>([]);
   useEffect(() => {
     const sync = () => setObsCount(loadObservations().length);
@@ -37,6 +41,10 @@ export default function Aircraft() {
   }, []);
   useEffect(() => { setWatching(true); }, [setWatching]);
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, []);
+  const shown = useMemo(
+    () => (showFar ? predictions : predictions.filter(isNearDisc)),
+    [predictions, showFar],
+  );
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -87,12 +95,24 @@ export default function Aircraft() {
               {view === 'visor' ? 'olhando para o disco · traços de ±90 s' : `${RADAR_KM} km à volta`}
             </span>
           </div>
-          {view === 'visor' ? <Visor predictions={predictions} now={now} /> : <RadarView predictions={predictions} now={now} />}
+          {view === 'visor' ? <Visor predictions={predictions} now={now} /> : <RadarView predictions={predictions} now={now} showFar={showFar} />}
         </div>
         <div className="space-y-3">
-          <div className="text-sm font-medium">Vão passar frente {discName} (próx. 10 min, visto daqui ou de um local até {settings.maxTravelKm} km)</div>
-          {predictions.length === 0 && <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">Nenhum avião previsto para passar frente {discName} ou à orla.</div>}
-          {predictions.map((p) => (
+          <div className="text-sm font-medium">Vão passar frente {discName} (próx. 10 min, a menos de {NEAR_SEP_DEG}° do centro)</div>
+          <label className="flex items-start gap-2 text-[11px] leading-snug text-muted-foreground">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary"
+              checked={showFar}
+              onChange={(e) => setShowFar(e.target.checked)}
+            />
+            <span>
+              Incluir aviões que só passam frente {discName} noutro local (até {settings.maxTravelKm} km) — não
+              passam daqui.
+            </span>
+          </label>
+          {shown.length === 0 && <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">Nenhum avião previsto para passar frente {discName} nos próximos 10 min (a menos de {NEAR_SEP_DEG}° do centro).</div>}
+          {shown.map((p) => (
             <button key={p.plane.icao24} onClick={() => setOpen(p)} className="w-full rounded-lg border border-border bg-card p-3 text-left transition-colors hover:border-primary/60">
               <div className="flex justify-between"><span className="font-semibold">{p.plane.callsign}</span><span className="text-sm tabular-nums">{fmtIn((p.entry ?? p.closest) - now)}</span></div>
               <div className="text-xs text-muted-foreground">{fmtNum(p.plane.altM, 0)} m · {fmtNum(p.rangeKm, 0)} km · ± {fmtNum(p.errDeg, 2)}° / ± {fmtNum(p.errS, 0)} s · dados {p.trust}{p.plane.maneuvering ? ' ⚠ manobra' : ''}</div>
@@ -151,33 +171,70 @@ export default function Aircraft() {
   );
 }
 
-function RadarView({ predictions, now }: { predictions: PlanePrediction[]; now: number }) {
+function RadarView({ predictions, now, showFar }: { predictions: PlanePrediction[]; now: number; showFar: boolean }) {
   const { home, target } = useApp();
   const { planes } = useAircraft();
   const { settings } = useApp();
   const body = bodyTopo(target, new Date(now), home); // mesmo `now` do Visor (tick partilhado)
-  const hotHere = new Set(predictions.filter((p) => p.entry !== null).map((p) => p.plane.icao24));
-  const hotElsewhere = new Set(predictions.filter((p) => p.entry === null).map((p) => p.plane.icao24));
-  const xy = (dist: number, brg: number) => [(dist / RADAR_KM) * Math.sin((brg * Math.PI) / 180) * 100, -(dist / RADAR_KM) * Math.cos((brg * Math.PI) / 180) * 100];
+  // Aqui (ou na orla) = interessa; noutro local só entra com o visto do utilizador.
+  const hot = new Set(predictions.filter(isNearDisc).map((p) => p.plane.icao24));
+  const elsewhere = new Set(
+    showFar ? predictions.filter((p) => !isNearDisc(p)).map((p) => p.plane.icao24) : [],
+  );
+  // Sul no topo, Este à esquerda (src/lib/radar.ts): o céu lê-se como se olhássemos para Sul.
+  const xy = (dist: number, brg: number) => {
+    const q = radarXY(dist, brg, RADAR_KM, 100);
+    return [q.x, q.y] as const;
+  };
   const [bx, by] = xy(RADAR_KM, body.az);
   return (
     <div>
     <svg viewBox="-110 -110 220 220" className="mx-auto aspect-square max-h-[520px] w-full">
       {[20,40,60,80].map((r) => <circle key={r} r={(r/RADAR_KM)*100} fill="none" stroke="hsl(var(--border))" strokeWidth={0.4} />)}
       {[20,40,60,80].map((r) => <text key={r} x={1.5} y={-(r/RADAR_KM)*100+4} fontSize={3.5} fill="hsl(var(--muted-foreground))">{r} km</text>)}
-      {['N','E','S','O'].map((d,i) => { const [x,y] = xy(RADAR_KM*1.07,i*90); return <text key={d} x={x} y={y+1.5} fontSize={5} textAnchor="middle" fill="hsl(var(--muted-foreground))">{d}</text>; })}
+      {RADAR_CARDINALS.map((c) => { const [x,y] = xy(RADAR_KM*1.03,c.az); return <text key={c.label} x={x} y={y+1.8} fontSize={5.5} textAnchor="middle" fill="hsl(var(--muted-foreground))">{c.label}</text>; })}
       {body.el > 0 && <line x1={0} y1={0} x2={bx} y2={by} stroke="hsl(var(--primary))" strokeWidth={0.8} strokeDasharray="2 1.5" />}
       {body.el > 0 && <g><circle cx={bx} cy={by} r={7} fill="hsl(var(--primary))" fillOpacity={0.25} /><circle cx={bx} cy={by} r={4.5} fill={target==='Lua'?'hsl(var(--foreground))':'hsl(var(--primary))'} stroke="hsl(var(--primary))" strokeWidth={0.8} /><text x={bx} y={by+(by>0?-9:12)} fontSize={4} textAnchor="middle" fill="hsl(var(--primary))">{target} · {body.el.toFixed(0)}° alt.</text></g>}
       <line x1={-3.5} y1={0} x2={3.5} y2={0} stroke="hsl(var(--foreground))" strokeWidth={0.7} />
       <line x1={0} y1={-3.5} x2={0} y2={3.5} stroke="hsl(var(--foreground))" strokeWidth={0.7} />
       <circle r={(settings.maxTravelKm/RADAR_KM)*100} fill="hsl(var(--primary))" fillOpacity={0.05} stroke="hsl(var(--primary))" strokeOpacity={0.4} strokeWidth={0.4} strokeDasharray="1.5 1.5" />
-      {planes.map((p) => { const {dist,brg} = planePolar(p,home); if(dist>RADAR_KM) return null; const [x,y] = xy(dist,brg); const h=(p.track*Math.PI)/180; const isHere=hotHere.has(p.icao24); const isElsewhere=hotElsewhere.has(p.icao24); const color=isHere?'hsl(var(--primary))':isElsewhere?'hsl(var(--chart-4))':'hsl(var(--muted-foreground))'; return (<g key={p.icao24}><line x1={x} y1={y} x2={x+Math.sin(h)*6} y2={y-Math.cos(h)*6} stroke={color} strokeWidth={0.6} /><circle cx={x} cy={y} r={isHere||isElsewhere?2:1.2} fill={isHere||isElsewhere?color:'hsl(var(--foreground))'} />{(isHere||isElsewhere)&&<text x={x+2.5} y={y-2} fontSize={3.5} fill={color}>{p.callsign}</text>}</g>); })}
+      {planes.map((p) => {
+        const { dist, brg } = planePolar(p, home);
+        if (dist > RADAR_KM) return null;
+        const [x, y] = xy(dist, brg);
+        const isHot = hot.has(p.icao24);
+        const isFar = elsewhere.has(p.icao24);
+        const color = isHot ? 'hsl(var(--primary))' : isFar ? 'hsl(var(--chart-4))' : 'hsl(var(--foreground))';
+        // Silhueta com o nariz no rumo do avião: a orientação passa a ler-se da forma,
+        // não de um traço. Esbatida quando não interessa, para o disco continuar a mandar.
+        const big = isHot || isFar;
+        return (
+          <g key={p.icao24}>
+            {isHot && <circle cx={x} cy={y} r={4.6} fill="hsl(var(--primary))" fillOpacity={0.15} />}
+            <g transform={`translate(${x},${y}) rotate(${radarScreenHeadingDeg(p.track)}) scale(${big ? 1.35 : 1})`}>
+              <path d={PLANE_PATH} fill={color} fillOpacity={big ? 0.95 : 0.45} stroke="hsl(var(--background))" strokeWidth={0.3} strokeLinejoin="round" />
+            </g>
+            {big && <text x={x + 3.2} y={y + 1.4} fontSize={3.5} fill={color}>{p.callsign}</text>}
+          </g>
+        );
+      })}
     </svg>
     <ul className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
-      <li className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-full bg-primary" />Vai cruzar o {target} a partir daqui</li>
-      <li className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'hsl(var(--chart-4))' }} />Vai cruzar o {target} noutro local (deslocar-se)</li>
-      <li className="flex items-center gap-1.5"><span className="inline-block h-1.5 w-1.5 rounded-full bg-foreground" />Outro avião</li>
-      <li className="flex items-center gap-1.5"><span className="inline-block h-0.5 w-3 bg-muted-foreground" />Rumo do avião</li>
+      <li className="flex items-center gap-1.5">
+        <svg viewBox="-4 -4 8 8" className="h-3 w-3"><path d={PLANE_PATH} fill="hsl(var(--primary))" /></svg>
+        Vai passar frente ao {target} (daqui, a &lt; {NEAR_SEP_DEG}°)
+      </li>
+      {showFar && (
+        <li className="flex items-center gap-1.5">
+          <svg viewBox="-4 -4 8 8" className="h-3 w-3"><path d={PLANE_PATH} fill="hsl(var(--chart-4))" /></svg>
+          Só noutro local (deslocar-se)
+        </li>
+      )}
+      <li className="flex items-center gap-1.5">
+        <svg viewBox="-4 -4 8 8" className="h-3 w-3"><path d={PLANE_PATH} fill="hsl(var(--foreground))" fillOpacity={0.4} /></svg>
+        Outro avião
+      </li>
+      <li className="flex items-center gap-1.5">Nariz = rumo do avião</li>
       <li className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-primary/60" />Distância máx. de deslocação ({settings.maxTravelKm} km)</li>
       <li className="flex items-center gap-1.5"><span className="inline-block h-0 w-3 border-t border-dashed border-primary" />Direção do {target}</li>
       <li className="flex items-center gap-1.5"><span className="font-semibold text-foreground">+</span>A sua posição</li>
