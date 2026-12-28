@@ -148,6 +148,15 @@ alguns minutos. Duas causas independentes, as duas com a mesma raiz: uma previs�
   `createdAt` — a resposta continua a valer.
 - Testes: `verify/predLogCheck.ts` P2 (deriva de 120 s → uma linha; 40 min → passagem nova;
   actualização no lugar mantém o id) e P7 (chave do alarme estável, muda com avião e alvo).
+- **Congelamento no acontecimento** (corrigido a 2026-12-28, com um export real na mão): a
+  actualização no lugar podia reescrever a linha **depois** da hora prevista, quando o mínimo
+  da janela passa a ser o próprio instante presente — a linha perdia o que tinha dito antes e
+  passava a mostrar a reapreciação (no export de 28/12 uma linha dizia 3,54° porque fora
+  reescrita 34 s depois do acontecimento). Agora, quando `(entry ?? closest) <= agora`, a
+  linha não é tocada: o que o utilizador responde é sobre a previsão que existia **antes**.
+  `createdAt` passa a ser o instante do retrato guardado (o `id` é que identifica a passagem),
+  o que mantém `fixAgeS` coerente — antes um retrato afinado ficava com um `createdAt` antigo
+  e um `fixAgeS` de outro instante.
 
 ### 12. Subida/descida na previsão — e o avião que aterra (2026-12-11)
 **Sim**, a altitude é extrapolada: `planeAt` faz `altM + vrate·dt` (satura em 0 m). O que

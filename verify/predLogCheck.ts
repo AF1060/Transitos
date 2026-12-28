@@ -67,24 +67,37 @@ const e1b = entryFrom(pred({ closest: T0 + 50_000, entry: T0 + 49_000 }), HOME, 
 ok(log.record([e1b]) === 0, 'P2 mesma passagem 20 s depois → não duplica');
 const other = entryFrom(pred({ plane: plane({ icao24: '4caf01', callsign: 'RYR1AB' }) }), HOME, 'Lua', SETTINGS, T0);
 ok(log.record([other]) === 1, 'P2 outro avião entra');
-// A estimativa afina-se a cada fixo: aos 90 s o `closest` já derivou 120 s. Antes isto
-// criava uma linha NOVA para o mesmo avião (o utilizador via "várias previsões do mesmo
-// avião, com diferentes graus"). Agora é a mesma passagem.
-const drift = entryFrom(pred({ closest: T0 + 120_000, entry: T0 + 119_000, minSep: 0.42 }), HOME, 'Lua', SETTINGS, T0 + 90_000);
-ok(log.record([drift]) === 0, 'P2 mesmo avião 90 s depois, com a hora prevista a derivar 120 s → NÃO é passagem nova');
+// A estimativa afina-se a cada fixo: aos 90 s o `closest` já derivou. Antes isto criava uma
+// linha NOVA para o mesmo avião (o utilizador via "várias previsões do mesmo avião, com
+// diferentes graus"). Agora é a mesma passagem — e, passado o acontecimento, nem isso.
+const drift = entryFrom(pred({ closest: T0 + 190_000, entry: T0 + 180_000, minSep: 0.42 }), HOME, 'Lua', SETTINGS, T0 + 90_000);
+ok(log.record([drift]) === 0, 'P2 mesmo avião 90 s depois, com a hora prevista a derivar → NÃO é passagem nova');
 ok(log.load().length === 2, `P2 continua com ${log.load().length} linhas (esperado 2)`);
 const sol = entryFrom(pred(), HOME, 'Sol', SETTINGS, T0);
 ok(log.record([sol]) === 1, 'P2 mesmo avião, outro alvo → passagem nova');
 ok(log.load().length === 3, `P2 total ${log.load().length} (esperado 3)`);
-// Estimativa materialmente diferente (de 8° para entrar no disco) actualiza a linha no
-// lugar: mantém o id (a resposta continua a valer) e não duplica.
-const antes = log.load().find((x) => x.target === 'Lua' && x.icao24 === '4caf00')!;
-const melhor = entryFrom(pred({ minSep: 0.2, entry: T0 + 30_000, closest: T0 + 31_000 }), HOME, 'Lua', SETTINGS, T0 + 120_000);
-ok(log.record([melhor]) === 0, 'P2 estimativa afinal melhor → não cria linha');
-const depois = log.load().find((x) => x.icao24 === '4caf00' && x.target === 'Lua')!;
-ok(depois.minSep === 0.2 && depois.entry === T0 + 30_000, 'P2 a linha passa a mostrar a estimativa nova');
-ok(depois.id === antes.id && depois.createdAt === antes.createdAt, 'P2 mantém id e createdAt (a resposta continua a valer)');
-ok(log.load().length === 3, `P2 sem linhas novas (${log.load().length})`);
+
+// Afinação ANTES do acontecimento: actualiza a linha no lugar (mantém o id, credita o
+// retrato ao instante novo, para o `fixAgeS` continuar coerente com o fixo guardado).
+const lento = plane({ icao24: '4caf02', callsign: 'TAP1' });
+const primeiro = entryFrom(pred({ plane: lento, minSep: 0.9, entry: T0 + 170_000, closest: T0 + 180_000 }), HOME, 'Lua', SETTINGS, T0 + 10_000);
+ok(log.record([primeiro]) === 1, 'P2 outro avião entra (passagem ainda no futuro)');
+const antes = log.load().find((x) => x.icao24 === '4caf02')!;
+const melhor = entryFrom(pred({ plane: lento, minSep: 0.2, entry: T0 + 150_000, closest: T0 + 160_000 }), HOME, 'Lua', SETTINGS, T0 + 120_000);
+ok(log.record([melhor]) === 0, 'P2 estimativa afinal melhor (antes do acontecimento) → não cria linha');
+const depois = log.load().find((x) => x.icao24 === '4caf02')!;
+ok(depois.minSep === 0.2 && depois.entry === T0 + 150_000, 'P2 a linha passa a mostrar a estimativa nova');
+ok(depois.id === antes.id, 'P2 mantém o id (a resposta continua a valer)');
+ok(depois.createdAt === T0 + 120_000, 'P2 credita o retrato ao instante em que foi afinado (fixAgeS coerente)');
+// Depois do acontecimento CONGELA: a linha não pode ser reescrita com a reapreciação de um
+// avião que já seguiu o seu caminho (foi isso que apareceu no export de 28/12: uma linha a
+// dizer 3,54° porque tinha sido reescrita 34 s depois da hora prevista).
+const depoisDoEvento = entryFrom(pred({ plane: lento, minSep: 4.2, entry: null, closest: T0 + 205_000 }), HOME, 'Lua', SETTINGS, T0 + 200_000);
+ok(log.record([depoisDoEvento]) === 0, 'P2 reavaliação depois do acontecimento → não cria linha');
+const congelada = log.load().find((x) => x.icao24 === '4caf02')!;
+ok(congelada.minSep === 0.2 && congelada.entry === T0 + 150_000, 'P2 e mantém o que tinha dito ANTES do acontecimento');
+ok(log.load().length === 4, `P2 sem linhas a mais (${log.load().length})`);
+
 // Passado muito tempo (fora da janela) o mesmo avião é outra passagem.
 const tarde = entryFrom(pred({ closest: T0 + 40 * 60_000 }), HOME, 'Lua', SETTINGS, T0 + 40 * 60_000);
 ok(log.record([tarde]) === 1, 'P2 mesma aeronave 40 min depois → passagem nova');
