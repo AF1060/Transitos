@@ -7,7 +7,9 @@
  *   P3  `answer` guarda o resultado sem tocar no resto;
  *   P4  tecto de MAX_ENTRIES com as linhas mais recentes a sobreviver;
  *   P5  CSV/JSON: ida-e-volta (parsePredLog) sem perder o fixo;
- *   P6  `isInteresting` filtra o que não chega perto do disco;
+ *   P6  `isInteresting` filtra o que não chega perto do disco — inclui o caso "a 114° do
+ *       disco, a levantar do aeroporto", que antes entrava só por haver um local
+ *       alternativo ao alcance de condução;
  *   C1/C2/C3  calibração: gravação, dedupe do mesmo fixo, expiração, tecto de linhas;
  *   C4  **integração**: o JSON exportado é lido pelo `verify/calibBacktest.ts`
  *       como "base de dados (segundos)" e produz pares a ~10 s (o regime 10–60 s
@@ -17,7 +19,7 @@
  */
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import type { Plane, PlanePrediction } from '../src/lib/aircraft';
+import { isNearDisc, type Plane, type PlanePrediction } from '../src/lib/aircraft';
 import {
   createPredLog, entryFrom, isInteresting, memoryKV, predLogCsv, predLogJson, parsePredLog,
   MAX_ENTRIES, PREDLOG_EVENT,
@@ -108,13 +110,16 @@ try { parsePredLog('{"nada":1}', memoryKV()); } catch { threw = true; }
 ok(threw, 'P5 ficheiro inválido é rejeitado');
 
 // ── P6: filtro do que interessa ──────────────────────────────────────────────
-ok(isInteresting(pred(), 2, 30), 'P6 entra no disco → interessa');
-ok(isInteresting(pred({ entry: null, minSep: 0.3, radiusDeg: 0.281 }), 2, 30), 'P6 rasante dentro do disco+orla → interessa');
-ok(!isInteresting(pred({ entry: null, minSep: 5, radiusDeg: 0.281 }), 2, 30), 'P6 longe e sem alternativa → não interessa');
-ok(isInteresting(pred({
-  entry: null, minSep: 5, radiusDeg: 0.281,
+ok(isInteresting(pred()), 'P6 entra no disco → interessa');
+ok(isInteresting(pred({ entry: null, minSep: 0.3, radiusDeg: 0.281 })), 'P6 rasante dentro do disco+orla → interessa');
+ok(isInteresting(pred({ entry: null, minSep: 5, radiusDeg: 0.281 })), 'P6 a 5° do centro → interessa (rasante à vista)');
+ok(isInteresting(pred({ entry: null, minSep: 14.9, radiusDeg: 0.281 })), 'P6 a 14,9° do centro → interessa (limite)');
+ok(!isInteresting(pred({ entry: null, minSep: 15.1, radiusDeg: 0.281 })), 'P6 a 15,1° do centro → não interessa');
+ok(!isInteresting(pred({
+  entry: null, minSep: 114, radiusDeg: 0.281, plane: plane({ altM: 300, velocity: 80 }),
   alternatives: [{ t: T0, lat: 39, lon: -9, distKm: 12, brg: 40, band: null }],
-}), 2, 30), 'P6 local alternativo ao alcance → interessa');
+})), 'P6 a 114° do disco a levantar do aeroporto, com local alternativo → NÃO interessa');
+ok(isNearDisc(pred()), 'P6 `isNearDisc` concorda com `isInteresting` quando cruza');
 
 // ── C1/C2/C3: modo calibração ────────────────────────────────────────────────
 let clock = T0;

@@ -107,6 +107,30 @@ base de dados), no painel *Calibração* da página Aviões:
   ser usado como cota — nunca chega aos 95 %. O desvio de 371 m do caso de 23/12 é
   exatamente o p90 aos 60 s. Detalhe em `verify/CALIBRACAO-EWG1KG.md` §Terceira vaga.
 
+### 10. Ruído no radar: só o que pode tapar o disco (2026-12-11)
+O radar e a lista enchiam-se de aviões que **nunca** poderiam cruzar o disco: um a 114° de
+azimute (do outro lado do céu) ou a levantar de um aeroporto a 2° de elevação com o Sol a 30°.
+A causa era o filtro `isInteresting`: bastava existir um **local alternativo** ao alcance de
+condução (`maxTravelKm`) para a previsão entrar — e a informação de "onde valia a pena
+conduzir" era lida como "vai passar aqui".
+
+- **`NEAR_SEP_DEG = 15`** (`src/lib/aircraft.ts`): uma previsão só interessa se passar a menos
+  de 15° do centro do disco **daqui**. A 15° a elevação do avião já tem de ser quase a do
+  corpo — é a condição física do trânsito (mesma direção no céu), com folga para o erro do
+  modelo (~3° aos 60 s).
+- O registo de previsões, o alarme e o radar passam a usar `isNearDisc`; os locais
+  alternativos continuam a existir, mas **escondidos** atrás de uma caixa na página Aviões
+  ("Incluir aviões que só passam noutro local").
+- **Radar rodado 180°** (`src/lib/radar.ts`): **Sul no topo, Este à esquerda, Oeste à
+  direita** — é o céu visto de frente, por isso o movimento aparente do Sol (nasce à
+  esquerda, culmina no topo, põe-se à direita) lê-se da esquerda para a direita. A projeção é
+  uma rotação, não um espelho: o azimute continua a crescer no sentido horário.
+- Os pontos do radar passam a ser uma **silhueta de avião com o nariz no rumo** (a cauda já
+  não é um traço); esbatida quando não interessa, maior quando interessa.
+- Testes: **`verify/radarDiscCheck.ts`** (R1–R6: pontos cardeais, sentido de rotação, nariz do
+  avião, escala uniforme, silhueta, limite dos 15°) e `verify/predLogCheck.ts` P6 actualizado
+  com o caso concreto "114° do disco a levantar do aeroporto → não interessa".
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|
@@ -114,7 +138,9 @@ base de dados), no painel *Calibração* da página Aviões:
 | `vite build` | ✅ |
 | Typecheck das funções Netlify | ✅ |
 | Harness `verify/transitCheck.ts` (16 secções) | ✅ 0 REVER, 19 OK — `verify/results-recheck.txt` |
-| `verify/predLogCheck.ts` (P1–P6, C1–C4) | ✅ (2026-12-27) |
+| `verify/predLogCheck.ts` (P1–P6, C1–C4) | ✅ (2026-12-11) |
+| `verify/skyPathCheck.ts` (K0–K5, 4 locais × 5 dias × 2 corpos) | ✅ (2026-12-11) |
+| `verify/radarDiscCheck.ts` (R1–R6) | ✅ (2026-12-11) |
 | `verify/calibBacktest.ts` sobre 5 731 fixos + fixture de 10 s | ✅ |
 
 Branch **`arena/7158b987-transitos`** pushed (`3025d58` trabalho completo + `2584ca4` recheck);

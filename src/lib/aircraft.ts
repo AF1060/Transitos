@@ -24,6 +24,22 @@ export interface PlanePrediction {
 /** Correções mais velhas que isto não servem para prever (plane-transit descarta >30 s). */
 export const FIX_AGE_MAX_S = 60;
 
+/**
+ * Distância máxima (graus) ao centro do disco para uma previsão fazer sentido.
+ *
+ * Um avião só pode tapar o disco se estiver na MESMA direção do céu que o Sol/Lua — o
+ * mesmo azimute e, sobretudo, a mesma elevação. Um avião a 114° de azimute está do outro
+ * lado do céu; um avião que acabou de levantar está a 2° de elevação quando o Sol está a
+ * 30°. Em nenhum dos casos há cruzamento possível, por muito tempo que se espere.
+ *
+ * 15° é generoso: o erro do modelo chega a ~3° aos 60 s, e a margem do disco (2°) já
+ * entra na conta — o que fica de fora não é "quase", é outro sítio do céu.
+ */
+export const NEAR_SEP_DEG = 15;
+
+/** Cruza o disco daqui, ou passa a menos de `NEAR_SEP_DEG` do centro. */
+export const isNearDisc = (p: PlanePrediction) => p.entry !== null || p.minSep <= NEAR_SEP_DEG;
+
 // Janela e critérios do modelo de curva (portado de Deliaz/plane-transit, engine.js):
 // um avião em curva constante voa um arco durante holdS s e segue reto a partir do
 // rumo que tiver nessa altura — nada diz quanto dura a curva, daí a marcação ↻.

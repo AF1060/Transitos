@@ -8,6 +8,7 @@ import { alertChime, beep, notify, speak } from '../lib/alarm';
 import ObservationDialog from './ObservationDialog';
 import type { ObsPrefill } from './ObservationDialog';
 import { fmtCountdown, fmtTime, fmtNum } from '../lib/format';
+import { isNearDisc } from '../lib/aircraft';
 interface AlarmEvent { key: string; label: string; entry: number; lead: number; detail: string }
 function useWakeLock(active: boolean) {
   useEffect(() => {
@@ -33,7 +34,7 @@ export default function AlarmOverlay() {
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(id); }, []);
   const events = useMemo<AlarmEvent[]>(() => {
     const iss = planned.filter((p) => p.alarmEnabled).map((p) => ({ key: p.id, label: `${p.object} · entrada no disco ${p.target==='Sol'?'solar':'lunar'}`, entry: new Date(p.discEntryTime).getTime(), lead: settings.issAlertMinutes*60_000, detail: `${fmtNum(p.secondsInDisc,2)} s no disco · ${p.title}` }));
-    const air = predictions.filter((p) => p.entry!==null && p.confidence!=='baixa').map((p) => ({ key: `air-${p.plane.icao24}-${Math.round(p.entry!/60_000)}`, label: `${p.plane.callsign} · entrada no disco`, entry: p.entry!, lead: settings.aircraftAlertSeconds*1000, detail: `± ${fmtNum(p.errS,0)} s · ${fmtNum(p.inDiscS,1)} s no disco` }));
+    const air = predictions.filter((p) => p.entry!==null && p.confidence!=='baixa' && isNearDisc(p)).map((p) => ({ key: `air-${p.plane.icao24}-${Math.round(p.entry!/60_000)}`, label: `${p.plane.callsign} · entrada no disco`, entry: p.entry!, lead: settings.aircraftAlertSeconds*1000, detail: `± ${fmtNum(p.errS,0)} s · ${fmtNum(p.inDiscS,1)} s no disco` }));
     return [...iss,...air].sort((a,b) => a.entry-b.entry);
   }, [planned, predictions, settings.issAlertMinutes, settings.aircraftAlertSeconds]);
   useWakeLock(events.some((e) => e.entry-now<20*60_000 && e.entry-now>-10_000));
