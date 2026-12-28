@@ -8,6 +8,7 @@
  *   P4  tecto de MAX_ENTRIES com as linhas mais recentes a sobreviver;
  *   P5  CSV/JSON: ida-e-volta (parsePredLog) sem perder o fixo;
  *   P7  a chave do alarme é estável durante uma passagem (um aviso, não um por minuto);
+ *   P8  só se regista o que está perto do disco E com a passagem a menos de 3 min;
  *   P6  `isInteresting` filtra o que não chega perto do disco — inclui o caso "a 114° do
  *       disco, a levantar do aeroporto", que antes entrava só por haver um local
  *       alternativo ao alcance de condução;
@@ -23,6 +24,7 @@ import { execFileSync } from 'node:child_process';
 import { aircraftAlarmKey, isNearDisc, type Plane, type PlanePrediction } from '../src/lib/aircraft';
 import {
   createPredLog, entryFrom, isInteresting, memoryKV, predLogCsv, predLogJson, parsePredLog,
+  RECORD_LEAD_S, shouldRecord,
   MAX_ENTRIES, PREDLOG_EVENT,
 } from '../src/lib/predLog';
 import { createCalib, calibCsv, calibJson, memoryKV as calibKV, MAX_ROWS } from '../src/lib/calib';
@@ -146,6 +148,18 @@ ok(!isInteresting(pred({
   alternatives: [{ t: T0, lat: 39, lon: -9, distKm: 12, brg: 40, band: null }],
 })), 'P6 a 114° do disco a levantar do aeroporto, com local alternativo → NÃO interessa');
 ok(isNearDisc(pred()), 'P6 `isNearDisc` concorda com `isInteresting` quando cruza');
+
+// ── P8: só se regista quando a passagem está à porta ─────────────────────────
+// Um avião a 10 min ainda anda dezenas de segundos a cada fixo — e pode aterrar (ou ser
+// vetorado) pelo caminho. Registar nessa altura enchia o painel de perguntas sobre voos que
+// nunca chegavam a passar.
+const T = T0 + 0; // instante do registo
+ok(RECORD_LEAD_S === 180, 'P8 antecedência de 3 min');
+ok(shouldRecord(pred({ entry: T + 480_000, closest: T + 500_000 }), T) === false, 'P8 a 8 min de distância → não se regista');
+ok(shouldRecord(pred({ entry: T + 120_000, closest: T + 130_000 }), T) === true, 'P8 a 2 min → regista-se');
+ok(shouldRecord(pred({ entry: null, closest: T + 60_000 }), T) === true, 'P8 rasante sem entrada, a 1 min → regista-se');
+ok(shouldRecord(pred({ entry: null, closest: T - 30_000 }), T) === true, 'P8 já passou há 30 s → regista-se (ainda se pode responder)');
+ok(shouldRecord(pred({ entry: null, closest: T + 40_000, minSep: 40 }), T) === false, 'P8 perto no tempo mas longe do disco → não se regista');
 
 // ── P7: uma passagem = um alarme ─────────────────────────────────────────────
 // A chave levava o minuto do instante de entrada; cada afinação que mudasse de minuto

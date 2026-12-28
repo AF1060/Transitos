@@ -149,6 +149,27 @@ alguns minutos. Duas causas independentes, as duas com a mesma raiz: uma previs�
 - Testes: `verify/predLogCheck.ts` P2 (deriva de 120 s → uma linha; 40 min → passagem nova;
   actualização no lugar mantém o id) e P7 (chave do alarme estável, muda com avião e alvo).
 
+### 12. Subida/descida na previsão — e o avião que aterra (2026-12-11)
+**Sim**, a altitude é extrapolada: `planeAt` faz `altM + vrate·dt` (satura em 0 m). O que
+faltava era o **fim da linha**. Depois de tocar no chão, a extrapolação continuava a levar o
+avião ao nível do mar, a 250 m/s, durante o resto dos 10 minutos — ~30 km a deslizar pelo
+terreno, como candidato a tapar um Sol baixo. Era a "notificação a 10 min de um avião em
+aproximação".
+
+- **`touchdownMs(p, groundKm)`** (`src/lib/aircraft.ts`): instante em que o avião chega ao
+  chão, com o `vrate` do fixo e o terreno tomado como a altura do observador (a melhor
+  referência disponível sem mapa de elevação). `null` para quem sobe, mantém, ou desce
+  devagar demais para interessar; no passado para quem já está em terra.
+- **`predict` trunca a janela aí**: um cruzamento que só aconteceria depois da aterragem deixa
+  de existir, e um avião já em terra não é previsto de todo. As alternativas (`centerSites`)
+  herdam o mesmo horizonte.
+- **`shouldRecord`** (`RECORD_LEAD_S = 180`): o registo de previsões só apanha a passagem a
+  menos de **3 min**. Antes registava tudo o que era "interessante" a 10 min — e o painel de
+  calibração enchia-se de perguntas sobre voos que ainda podiam aterrar ou ser vetorados.
+- Testes: **`verify/descentCheck.ts`** (D1–D6: aterragem, controlo nivelado que entra no
+  disco a +8 min, avião que aterra antes do cruzamento → sem previsão, aterra depois →
+  previsão truncada no chão, já em terra, a subir) e `predLogCheck` P8.
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|
@@ -159,6 +180,7 @@ alguns minutos. Duas causas independentes, as duas com a mesma raiz: uma previs�
 | `verify/predLogCheck.ts` (P1–P6, C1–C4) | ✅ (2026-12-11) |
 | `verify/skyPathCheck.ts` (K0–K5, 4 locais × 5 dias × 2 corpos) | ✅ (2026-12-11) |
 | `verify/radarDiscCheck.ts` (R1–R6) | ✅ (2026-12-11) |
+| `verify/descentCheck.ts` (D1–D6) | ✅ (2026-12-11) |
 | `verify/calibBacktest.ts` sobre 5 731 fixos + fixture de 10 s | ✅ |
 
 Branch **`arena/7158b987-transitos`** pushed (`3025d58` trabalho completo + `2584ca4` recheck);
