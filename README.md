@@ -179,6 +179,31 @@ aproximação".
   disco a +8 min, avião que aterra antes do cruzamento → sem previsão, aterra depois →
   previsão truncada no chão, já em terra, a subir) e `predLogCheck` P8.
 
+### 13. Respostas com direção: "não cruzou, passou acima" (2026-12-11)
+O registo perguntava "vi / não vi / não olhei" — e "não vi" misturava duas coisas: **o avião
+não cruzou** (a previsão estava certa) e **ninguém o viu**. Num caso real (28/12, Sol a 2,7°,
+avião a 5,1° do centro) a resposta honesta era a primeira, mas não havia onde a dar.
+
+- **Respostas**: `Cruzou` · `Não cruzou` · `Não olhei`. Ao tocar em "Não cruzou" aparecem
+  cinco opções: **Acima · Abaixo · Esquerda · Direita · Não sei** (opcionais — não bloqueiam
+  a resposta, e podem ser corrigidas depois).
+- **Desvio com sinal** (`PlanePrediction.dRight/dUp`): `minSep` era só o módulo — sem sinal
+  não se distingue "passou 3° acima" de "passou 3° abaixo". O `predict` passa a guardar o
+  desvio decomposto no referencial de quem olha (`skyOffset`: x = direita, y = cima) e o
+  painel mostra-o em cada linha ("passa **3,5° à direita**").
+- **O que isso permite**: comparar o sinal previsto com o observado dá o **enviesamento
+  sistemático** (refracção, altitude, `vrate`) — o que a magnitude sozinha não dá.
+- **Fora do campo**: com a focal e o sensor das definições, o painel calcula a meia-diagonal
+  do campo e marca as linhas que passam fora dele ("fora do campo (1,0°)") — 600 mm em
+  Micro 4/3 dá 1,65° × 1,24°. **Decisão assumida (2026-12-11): a pergunta faz-se na mesma**,
+  mesmo fora do campo — as passagens têm imprevisibilidade, um avião pode aparecer à vista
+  desarmada e, com a Lua (que fica visível com luz), enquadra-se Lua e avião mesmo quando a
+  passagem é fora do disco. O aviso é informativo, não um filtro.
+- CSV: novas colunas `passou`, `desvio_dir_deg`, `desvio_alt_deg`. Exports antigos com
+  `nao-vi` são lidos como `nao-cruzou`; linhas antigas ficam com `null` no lugar dos desvios
+  (não se inventa o que não foi medido).
+- Testes: `verify/predLogCheck.ts` **P9**.
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|

@@ -19,6 +19,13 @@ export interface PlanePrediction {
   /** Qualidade da CORREÇÃO: idade posTime (<6 s alta, <15 s média, senão baixa). */
   trust: 'alta' | 'média' | 'baixa';
   radiusDeg: number; alternatives: AltSite[];
+  /**
+   * Desvio COM SINAL do avião ao centro do disco no instante mais próximo, em graus, no
+   * referencial de quem olha (x = direita, y = cima). `minSep` é só o módulo: sem o sinal
+   * não se distingue "passou 3° acima" de "passou 3° abaixo", e é isso que diz se o modelo
+   * está sistematicamente alto ou baixo (refracção, altitude, `vrate`).
+   */
+  dRight: number; dUp: number;
 }
 
 /** Correções mais velhas que isto não servem para prever (plane-transit descarta >30 s). */
@@ -310,7 +317,12 @@ export function predict(p: Plane, home: LatLon, target: Target, now: number, max
   }
   const confidence = best.sep + errDeg <= r ? 'alta' : best.sep <= r + errDeg ? 'média' : 'baixa';
   const trust: PlanePrediction['trust'] = ageS < 6 ? 'alta' : ageS < 15 ? 'média' : 'baixa';
-  return { plane: p, closest: best.t, minSep: best.sep, entry, marginEntry, inDiscS: entry !== null && exit !== null ? (exit - entry) / 1000 : 0, errDeg, errS, rangeKm: at.range, confidence, trust, radiusDeg: r, alternatives };
+  return {
+    plane: p, closest: best.t, minSep: best.sep, entry, marginEntry,
+    inDiscS: entry !== null && exit !== null ? (exit - entry) / 1000 : 0,
+    errDeg, errS, rangeKm: at.range, confidence, trust, radiusDeg: r, alternatives,
+    dRight: at.x, dUp: at.y,
+  };
 }
 export function planeTrack(p: Plane, home: LatLon, target: Target, center: number, maxDeg: number): SkyPoint[] {
   const pts: SkyPoint[] = [];

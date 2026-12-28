@@ -9,6 +9,8 @@
  *   P5  CSV/JSON: ida-e-volta (parsePredLog) sem perder o fixo;
  *   P7  a chave do alarme é estável durante uma passagem (um aviso, não um por minuto);
  *   P8  só se regista o que está perto do disco E com a passagem a menos de 3 min;
+ *   P9  "não cruzou" + por onde passou (acima/abaixo/esquerda/direita) e o desvio com sinal
+ *       que o permite medir — incluindo a leitura de exports antigos com "não vi";
  *   P6  `isInteresting` filtra o que não chega perto do disco — inclui o caso "a 114° do
  *       disco, a levantar do aeroporto", que antes entrava só por haver um local
  *       alternativo ao alcance de condução;
@@ -23,7 +25,7 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { aircraftAlarmKey, isNearDisc, type Plane, type PlanePrediction } from '../src/lib/aircraft';
 import {
-  createPredLog, entryFrom, isInteresting, memoryKV, predLogCsv, predLogJson, parsePredLog,
+  createPredLog, entryFrom, isInteresting, memoryKV, OUTCOMES, predLogCsv, predLogJson, parsePredLog,
   RECORD_LEAD_S, shouldRecord,
   MAX_ENTRIES, PREDLOG_EVENT,
 } from '../src/lib/predLog';
@@ -48,7 +50,8 @@ const plane = (over: Partial<Plane> = {}): Plane => ({
 const pred = (over: Partial<PlanePrediction> = {}): PlanePrediction => ({
   plane: plane(), closest: T0 + 30_000, minSep: 0.004, entry: T0 + 29_000, marginEntry: T0 + 20_000,
   inDiscS: 0.31, errDeg: 0.247, errS: 7, rangeKm: 34.4,
-  confidence: 'média', trust: 'alta', radiusDeg: 0.281, alternatives: [], ...over,
+  confidence: 'média', trust: 'alta', radiusDeg: 0.281, alternatives: [],
+  dRight: 0.4, dUp: -0.2, ...over,
 });
 
 // ── P1: retrato completo ──────────────────────────────────────────────────────
@@ -134,7 +137,7 @@ const list = log.load();
 const csv = predLogCsv(list);
 const lines = csv.trim().split('\n');
 ok(lines.length === list.length + 1, `P5 CSV com cabeçalho + ${list.length} linhas`);
-ok(lines[0].startsWith('id;resultado;respondido_em;voo;icao24;alvo;'), 'P5 cabeçalho PT com ; (Excel)');
+ok(lines[0].startsWith('id;resultado;passou;respondido_em;voo;icao24;alvo;'), 'P5 cabeçalho PT com ; (Excel)');
 ok(lines[0].split(';').length === lines[1].split(';').length, 'P5 todas as linhas com o mesmo nº de colunas');
 ok(csv.includes('"EWG1KG"'), 'P5 callsign entre aspas');
 
@@ -161,6 +164,39 @@ ok(!isInteresting(pred({
   alternatives: [{ t: T0, lat: 39, lon: -9, distKm: 12, brg: 40, band: null }],
 })), 'P6 a 114° do disco a levantar do aeroporto, com local alternativo → NÃO interessa');
 ok(isNearDisc(pred()), 'P6 `isNearDisc` concorda com `isInteresting` quando cruza');
+
+// ── P9: "não cruzou" + por onde passou ───────────────────────────────────────
+// "Não vi" misturava duas coisas: o avião não cruzou (a previsão estava certa) e ninguém o
+// viu. O desvio COM SINAL é o que diz se o modelo está alto ou baixo.
+const log9 = createPredLog(memoryKV());
+const pass = entryFrom(pred({ minSep: 3.54, dUp: -3.5, dRight: 0.6 }), HOME, 'Lua', SETTINGS, T0);
+log9.record([pass]);
+const lido = log9.load()[0];
+ok(lido.dUp === -3.5 && lido.dRight === 0.6, 'P9 o desvio com sinal é guardado (abaixo = dUp negativo)');
+ok(OUTCOMES.map((o) => o.id).join(',') === 'vi,nao-cruzou,nao-olhei', 'P9 três respostas: cruzou / não cruzou / não olhei');
+log9.answer(lido.id, 'nao-cruzou');
+ok(log9.load()[0].outcome === 'nao-cruzou' && log9.load()[0].miss === null, 'P9 "não cruzou" grava a resposta');
+log9.setMiss(lido.id, 'abaixo');
+ok(log9.load()[0].miss === 'abaixo', 'P9 "abaixo" grava a direção');
+log9.answer(lido.id, 'vi');
+ok(log9.load()[0].miss === null, 'P9 mudar para "cruzou" limpa a direção (deixa de fazer sentido)');
+log9.answer(lido.id, 'nao-cruzou');
+log9.setMiss(lido.id, 'direita');
+ok(log9.load()[0].outcome === 'nao-cruzou' && log9.load()[0].miss === 'direita', 'P9 pode corrigir a direção');
+const csv9 = predLogCsv(log9.load()).trim().split('\n');
+ok(csv9[0].includes('passou') && csv9[0].includes('desvio_alt_deg'), 'P9 CSV tem a direção e o desvio com sinal');
+ok(csv9[1].includes(';nao-cruzou;direita;'), 'P9 CSV escreve resultado e direção');
+// Compatibilidade: o export antigo traz `nao-vi`, que passa a `nao-cruzou` ao ler.
+const velho = JSON.parse(predLogJson(log9.load()));
+velho.entries[0].outcome = 'nao-vi';
+delete velho.entries[0].miss;
+delete velho.entries[0].dUp;
+delete velho.entries[0].dRight;
+const kv9 = memoryKV();
+kv9.set('transitos.predlog.v1', JSON.stringify(velho));
+const migrado = createPredLog(kv9).load()[0];
+ok(migrado.outcome === 'nao-cruzou', 'P9 export antigo com "nao-vi" é lido como "não cruzou"');
+ok(migrado.miss === null && migrado.dUp === null, 'P9 linhas antigas sem direção e sem desvio → null (não se inventa)');
 
 // ── P8: só se regista quando a passagem está à porta ─────────────────────────
 // Um avião a 10 min ainda anda dezenas de segundos a cada fixo — e pode aterrar (ou ser
