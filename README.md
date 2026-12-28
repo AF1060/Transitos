@@ -131,6 +131,24 @@ conduzir" era lida como "vai passar aqui".
   avião, escala uniforme, silhueta, limite dos 15°) e `verify/predLogCheck.ts` P6 actualizado
   com o caso concreto "114° do disco a levantar do aeroporto → não interessa".
 
+### 11. Um aviso por passagem (2026-12-11)
+O mesmo avião alarmava e era registado **várias vezes**, com graus diferentes, ao longo de
+alguns minutos. Duas causas independentes, as duas com a mesma raiz: uma previsão viva
+**afina-se a cada fixo novo** (2 s), e `closest`/`entry` derivam dezenas de segundos.
+
+- **Alarme** (`aircraftAlarmKey`, `src/lib/alarm`/`aircraft.ts`): a chave era
+  `air-<icao24>-<Math.round(entry/60000)>` — cada afinação que mudasse de minuto parecia um
+  avião novo, e voltavam o som, a voz, a notificação e o banner. Agora é
+  `air-<icao24>-<alvo>`: **uma passagem = um aviso**. A hora prevista pode afinar à vontade.
+- **Registo de previsões** (`SAME_PASS_WINDOW_MS = 15 min`): a dedupe só olhava para os 30 s
+  do `closest`; aos 90 s de deriva nascia **outra linha para o mesmo avião** (e outra pergunta
+  "vi / não vi"), com outros graus. Agora a mesma aeronave/alvo dentro da janela é a mesma
+  passagem: a linha é **actualizada no lugar** quando a estimativa muda de forma material
+  (≥0,5°, entrada no disco, classe de confiança, instante ≥20 s), mantendo `id` e
+  `createdAt` — a resposta continua a valer.
+- Testes: `verify/predLogCheck.ts` P2 (deriva de 120 s → uma linha; 40 min → passagem nova;
+  actualização no lugar mantém o id) e P7 (chave do alarme estável, muda com avião e alvo).
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|
