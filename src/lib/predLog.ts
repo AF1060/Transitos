@@ -19,11 +19,34 @@
 
 import { isNearDisc, type Plane, type PlanePrediction } from './aircraft';
 
-export type Outcome = 'vi' | 'nao-vi' | 'nao-olhei';
+/**
+ * Três respostas — e "não cruzou" não é o mesmo que "não olhei".
+ *
+ * "Não vi" misturava duas coisas: o avião **não cruzou** (a previsão estava certa) e
+ * **ninguém o viu**. Numa passagem a 5° do disco, com teleobjetiva, a resposta honesta é a
+ * primeira — e é a que diz ao modelo o que ele precisa de saber.
+ */
+export type Outcome = 'vi' | 'nao-cruzou' | 'nao-olhei';
+/** `nao-vi` é o valor antigo (antes de 2026-12-28): lido como `nao-cruzou`. */
+const LEGACY: Record<string, Outcome> = { 'nao-vi': 'nao-cruzou' };
+
 export const OUTCOMES: { id: Outcome; label: string }[] = [
-  { id: 'vi', label: 'Vi' },
-  { id: 'nao-vi', label: 'Não vi' },
+  { id: 'vi', label: 'Cruzou' },
+  { id: 'nao-cruzou', label: 'Não cruzou' },
   { id: 'nao-olhei', label: 'Não olhei' },
+];
+
+/**
+ * Por onde passou, quando não cruzou: o desvio com sinal. É o que permite dizer se o modelo
+ * está sistematicamente alto ou baixo (refracção, altitude, `vrate`) e não apenas "errou
+ * 3,5°". Referencial de quem olha para o disco a olho nu.
+ */
+export type Miss = 'acima' | 'abaixo' | 'esquerda' | 'direita';
+export const MISSES: { id: Miss; label: string }[] = [
+  { id: 'acima', label: 'Acima' },
+  { id: 'abaixo', label: 'Abaixo' },
+  { id: 'esquerda', label: 'Esquerda' },
+  { id: 'direita', label: 'Direita' },
 ];
 
 /** O fixo que originou a previsão — sem isto o registo não serve para recalibrar. */
@@ -50,6 +73,9 @@ export interface PredLogEntry {
   entry: number | null;
   /** Geometria no instante do registo. */
   minSep: number; radiusDeg: number; errDeg: number; errS: number; rangeKm: number;
+  /** Desvio com sinal ao centro do disco no instante mais próximo (graus, x = direita,
+   * y = cima). `null` nas linhas antigas, que só guardavam o módulo. */
+  dRight: number | null; dUp: number | null;
   confidence: 'alta' | 'média' | 'baixa';
   trust: 'alta' | 'média' | 'baixa';
   fix: PredFix;
@@ -58,6 +84,8 @@ export interface PredLogEntry {
   home: { lat: number; lon: number; alt: number };
   settings: { maxTravelKm: number; aircraftOffsetPercent: number };
   outcome: Outcome | null;
+  /** Por onde passou (só quando não cruzou e o utilizador precisou). */
+  miss: Miss | null;
   answeredAt: number | null;
 }
 
@@ -140,6 +168,8 @@ export function entryFrom(
     closest: p.closest,
     entry: p.entry,
     minSep: p.minSep,
+    dRight: Number.isFinite(p.dRight) ? p.dRight : null,
+    dUp: Number.isFinite(p.dUp) ? p.dUp : null,
     radiusDeg: p.radiusDeg,
     errDeg: p.errDeg,
     errS: p.errS,
@@ -155,6 +185,7 @@ export function entryFrom(
     home: { lat: home.lat, lon: home.lon, alt: home.alt },
     settings: { maxTravelKm: settings.maxTravelKm, aircraftOffsetPercent: settings.aircraftOffsetPercent },
     outcome: null,
+    miss: null,
     answeredAt: null,
   };
 }
@@ -197,6 +228,15 @@ function isEntry(v: unknown): v is PredLogEntry {
     && Number.isFinite(f.altM) && Number.isFinite(f.velocity) && Number.isFinite(f.track);
 }
 
+/** Linhas antigas: `nao-vi` passa a `nao-cruzou`; direção e desvio com sinal podem faltar. */
+const normalize = (e: PredLogEntry): PredLogEntry => ({
+  ...e,
+  outcome: e.outcome ? (LEGACY[e.outcome as string] ?? e.outcome) : null,
+  miss: e.miss ?? null,
+  dRight: Number.isFinite(e.dRight) ? (e.dRight as number) : null,
+  dUp: Number.isFinite(e.dUp) ? (e.dUp as number) : null,
+});
+
 export function createPredLog(kv: KV = browserKV()) {
   const load = (): PredLogEntry[] => {
     try {
@@ -204,7 +244,7 @@ export function createPredLog(kv: KV = browserKV()) {
       if (!raw) return [];
       const v = JSON.parse(raw) as unknown;
       const list = Array.isArray(v) ? v : (v as { entries?: unknown })?.entries;
-      return Array.isArray(list) ? (list.filter(isEntry) as PredLogEntry[]) : [];
+      return Array.isArray(list) ? (list.filter(isEntry) as PredLogEntry[]).map(normalize) : [];
     } catch {
       return [];
     }
@@ -257,15 +297,21 @@ export function createPredLog(kv: KV = browserKV()) {
   };
 
   const answer = (id: string, outcome: Outcome, at = Date.now()): PredLogEntry[] => {
-    const list = load().map((e) => (e.id === id ? { ...e, outcome, answeredAt: at } : e));
+    const list = load().map((e) => (e.id === id
+      ? { ...e, outcome, miss: outcome === 'nao-cruzou' ? e.miss : null, answeredAt: at }
+      : e));
     return persist(list);
   };
+
+  /** Precisa por onde passou (opcional): acima/abaixo/esquerda/direita do disco. */
+  const setMiss = (id: string, miss: Miss | null): PredLogEntry[] =>
+    persist(load().map((e) => (e.id === id ? { ...e, miss } : e)));
 
   const clear = (): PredLogEntry[] => persist([]);
 
   const remove = (id: string): PredLogEntry[] => persist(load().filter((e) => e.id !== id));
 
-  return { load, record, answer, clear, remove };
+  return { load, record, answer, setMiss, clear, remove };
 }
 
 export type PredLogStore = ReturnType<typeof createPredLog>;
@@ -286,21 +332,21 @@ export function predLogJson(list: PredLogEntry[], exportedAt = new Date()): stri
 }
 
 const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
-const n = (v: number, d: number) => v.toFixed(d);
+const n = (v: number | null, d: number) => (v === null || v === undefined || !Number.isFinite(v) ? '' : v.toFixed(d));
 
 /** CSV com ';' (Excel em PT) — colunas planas, incluindo o fixo, para análise direta. */
 export function predLogCsv(list: PredLogEntry[]): string {
   const head = [
-    'id', 'resultado', 'respondido_em', 'voo', 'icao24', 'alvo',
+    'id', 'resultado', 'passou', 'respondido_em', 'voo', 'icao24', 'alvo',
     'previsto_entrada', 'previsto_mais_perto', 'registado_em',
-    'sep_min_deg', 'raio_deg', 'erro_deg', 'erro_s', 'distancia_km', 'confianca', 'dados',
+    'sep_min_deg', 'desvio_dir_deg', 'desvio_alt_deg', 'raio_deg', 'erro_deg', 'erro_s', 'distancia_km', 'confianca', 'dados',
     'fixo_hora', 'fixo_idade_s', 'fixo_lat', 'fixo_lon', 'fixo_alt_m', 'fixo_rumo', 'fixo_vel_ms', 'fixo_vr_ms',
     'obs_lat', 'obs_lon', 'obs_alt_m', 'max_km', 'offset_pct',
   ].join(';');
   const rows = list.map((e) => [
-    e.id, e.outcome ?? '', iso(e.answeredAt), esc(e.callsign), e.icao24, e.target,
+    e.id, e.outcome ?? '', e.miss ?? '', iso(e.answeredAt), esc(e.callsign), e.icao24, e.target,
     iso(e.entry), iso(e.closest), iso(e.createdAt),
-    n(e.minSep, 3), n(e.radiusDeg, 3), n(e.errDeg, 3), n(e.errS, 1), n(e.rangeKm, 2), e.confidence, e.trust,
+    n(e.minSep, 3), n(e.dRight, 3), n(e.dUp, 3), n(e.radiusDeg, 3), n(e.errDeg, 3), n(e.errS, 1), n(e.rangeKm, 2), e.confidence, e.trust,
     iso(e.fix.posTime * 1000), String(e.fixAgeS), n(e.fix.lat, 5), n(e.fix.lon, 5), String(Math.round(e.fix.altM)),
     n(e.fix.track, 1), n(e.fix.velocity, 1), n(e.fix.vrate, 2),
     n(e.home.lat, 5), n(e.home.lon, 5), String(Math.round(e.home.alt)), String(e.settings.maxTravelKm),

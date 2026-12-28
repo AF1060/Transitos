@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, Eraser, Radio, Square, Target } from 'lucide-react';
 import { Button } from './ui/button';
 import { useApp } from '../context/AppContext';
+import { fieldOfView } from '../lib/astro';
 import { cn } from '../lib/utils';
 import { fmtNum, fmtTime } from '../lib/format';
 import {
-  OUTCOMES, PREDLOG_EVENT, predLog, predLogCsv, predLogJson, type Outcome, type PredLogEntry,
+  MISSES, OUTCOMES, PREDLOG_EVENT, predLog, predLogCsv, predLogJson,
+  type Miss, type Outcome, type PredLogEntry,
 } from '../lib/predLog';
 import {
   CALIB_EVENT, DURATIONS, calib, calibCsv, calibJson, CALIB_POLL_MS,
@@ -37,12 +39,19 @@ const mmss = (ms: number) => {
  * sai daqui a não ser que o utilizador exporte e envie o ficheiro.
  */
 export default function CalibPanel() {
-  const { target } = useApp();
+  const { target, settings } = useApp();
+  // Meia-diagonal do campo da teleobjetiva. Fora disto o avião nunca entrou no ecrã — deixa
+  // de ser falha de quem observa. A pergunta faz-se na mesma (uma passagem imprevisível pode
+  // aparecer à vista desarmada, e à Lua enquadra-se com luz), mas a linha avisa.
+  const frame = fieldOfView(settings.focalLengthMm, settings.sensor);
+  const halfFov = Math.hypot(frame.w, frame.h) / 2;
   const [open, setOpen] = useState(false);
   const [entries, setEntries] = useState<PredLogEntry[]>([]);
   const [cal, setCal] = useState(() => calib.state());
   const [now, setNow] = useState(Date.now());
   const [showHistory, setShowHistory] = useState(false);
+  /** Linha à espera de "por onde passou" (depois de responder "não cruzou"). */
+  const [missFor, setMissFor] = useState<string | null>(null);
 
   const sync = useCallback(() => {
     setEntries(predLog.load());
@@ -83,9 +92,20 @@ export default function CalibPanel() {
     if (pendingCount > 0) setOpen(true);
   }, [pendingCount]);
 
-  const answer = (e: PredLogEntry, o: Outcome) => {
+  const answer = (e: PredLogEntry, o: Outcome, miss: Miss | null = null) => {
     predLog.answer(e.id, o);
+    if (miss) predLog.setMiss(e.id, miss);
+    setMissFor(null);
     sync();
+  };
+
+  /** "passa 3,5° à direita do centro" — o desvio com sinal, no referencial de quem olha. */
+  const dirText = (e: PredLogEntry): string | null => {
+    if (e.dRight === null || e.dUp === null) return null;
+    if (Math.abs(e.dUp) >= Math.abs(e.dRight)) {
+      return `${e.dUp >= 0 ? 'acima' : 'abaixo'} ${fmtNum(Math.abs(e.dUp), 1)}°`;
+    }
+    return `${e.dRight >= 0 ? 'à direita' : 'à esquerda'} ${fmtNum(Math.abs(e.dRight), 1)}°`;
   };
 
   const badge = pending.length
@@ -141,20 +161,41 @@ export default function CalibPanel() {
                 </div>
                 <div className="text-[11px] text-muted-foreground">
                   {fmtNum(e.rangeKm, 0)} km · ± {fmtNum(e.errS, 0)} s · confiança {e.confidence} · fixo de {e.fixAgeS} s antes
+                  {dirText(e) && <> · passa <strong className="font-medium">{dirText(e)}</strong></>}
+                  {e.minSep > halfFov && <> · <span className="text-muted-foreground">fora do campo ({fmtNum(halfFov, 1)}°)</span></>}
                 </div>
-                <div className="mt-2 grid grid-cols-3 gap-2">
-                  {OUTCOMES.map((o) => (
-                    <Button
-                      key={o.id}
-                      size="sm"
-                      variant={o.id === 'vi' ? 'default' : 'outline'}
-                      onClick={() => answer(e, o.id)}
-                      className={cn(o.id === 'nao-olhei' && 'text-muted-foreground')}
-                    >
-                      {o.label}
-                    </Button>
-                  ))}
-                </div>
+                {missFor === e.id ? (
+                  <div className="mt-2 rounded-md border border-border/70 bg-muted/40 p-2">
+                    <div className="text-[11px] leading-snug text-muted-foreground">
+                      Por onde passou? O sinal é o que diz se o modelo está alto ou baixo — sem ele só se
+                      sabe que errou.
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {MISSES.map((m) => (
+                        <Button key={m.id} size="sm" variant="outline" onClick={() => answer(e, 'nao-cruzou', m.id)}>
+                          {m.label}
+                        </Button>
+                      ))}
+                      <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => answer(e, 'nao-cruzou')}>
+                        Não sei
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-2 grid grid-cols-3 gap-2">
+                    {OUTCOMES.map((o) => (
+                      <Button
+                        key={o.id}
+                        size="sm"
+                        variant={o.id === 'vi' ? 'default' : 'outline'}
+                        onClick={() => (o.id === 'nao-cruzou' ? setMissFor(e.id) : answer(e, o.id))}
+                        className={cn(o.id === 'nao-olhei' && 'text-muted-foreground')}
+                      >
+                        {o.label}
+                      </Button>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
 
@@ -187,7 +228,10 @@ export default function CalibPanel() {
                       <span className={cn(
                         'rounded px-1.5 py-0.5 text-[11px]',
                         e.outcome === 'vi' ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground',
-                      )}>{OUTCOMES.find((o) => o.id === e.outcome)?.label}</span>
+                      )}>
+                        {OUTCOMES.find((o) => o.id === e.outcome)?.label}
+                        {e.miss ? ` · ${e.miss}` : ''}
+                      </span>
                       <button type="button" className="text-[11px] text-muted-foreground underline" onClick={() => predLog.remove(e.id)}>apagar</button>
                     </span>
                   </div>
