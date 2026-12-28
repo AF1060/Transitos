@@ -35,7 +35,11 @@ export interface PredFix {
 
 export interface PredLogEntry {
   id: string;
-  /** Quando a previsão foi registada (epoch ms). */
+  /**
+   * Instante DESTE retrato (epoch ms). As afinações feitas **antes** do acontecimento
+   * actualizam-no (é o que mantém `fixAgeS` coerente com o fixo guardado); o `id` é que
+   * identifica a passagem e não muda.
+   */
   createdAt: number;
   icao24: string;
   callsign: string;
@@ -215,8 +219,9 @@ export function createPredLog(kv: KV = browserKV()) {
 
   /**
    * Acrescenta previsões novas. A mesma passagem (ver `samePass`) **não** cria linha nova:
-   * se ainda não foi respondida e a estimativa mudou de forma material, a linha existente é
-   * actualizada no lugar (ficam o `id` e o `createdAt`, para a resposta continuar a valer).
+   * se ainda não foi respondida, o acontecimento ainda está no futuro e a estimativa mudou de
+   * forma material, a linha existente é actualizada no lugar (fica o `id`, para a resposta
+   * continuar a valer). Passado o acontecimento, a linha congela.
    * Devolve quantas linhas entraram — a UI usa isso para não reescrever o armazenamento a
    * cada 2 s.
    */
@@ -234,8 +239,17 @@ export function createPredLog(kv: KV = browserKV()) {
       }
       const old = list[i];
       if (old.outcome !== null) continue; // já respondida: não se mexe
+      // Passado o momento previsto, o retrato CONGELA. A partir daí a "previsão" que se
+      // recalcularia já não é uma previsão: é a reapreciação de um avião que seguiu o seu
+      // caminho (o mínimo da janela passa a ser o próprio instante presente, e a linha
+      // perdia o que tinha dito antes do acontecimento). Visto num export real de 28/12:
+      // uma linha dizia 3,54° do centro porque tinha sido reescrita 34 s depois da hora
+      // prevista.
+      if ((old.entry ?? old.closest) <= e.createdAt) continue;
       if (!materiallyDifferent(old, e)) continue;
-      list[i] = { ...e, id: old.id, createdAt: old.createdAt, outcome: null, answeredAt: null };
+      // `createdAt` passa a ser o instante DESTE retrato: com o `id` fixo (é a chave da
+      // resposta), é o que mantém `fixAgeS` coerente com o fixo guardado.
+      list[i] = { ...e, id: old.id, outcome: null, answeredAt: null };
       touched = true;
     }
     if (touched) persist(list);
