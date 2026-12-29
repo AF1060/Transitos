@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useDebouncedCallback } from 'use-debounce';
 import { toast } from 'sonner';
 import { getSettings, saveSettings, getIssTle, listPlannedPasses, ListPlannedPassesOutputType } from '../lib/apiClient';
+import { cachedCall, writeCache, TTL_ISS_TLE_MS, TTL_SETTINGS_MS } from '../lib/netCache';
 import type { Target } from '../lib/astro';
 import { makeSat, searchTransits, IssTransit, NearestMiss, SatRec } from '../lib/iss';
 import { fetchWeather, Weather } from '../lib/weather';
@@ -78,7 +79,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   settingsRef.current = settings;
 
   const persist = useDebouncedCallback((s: Settings) => {
-    saveSettings(s).catch(() => toast.error('Não foi possível guardar as definições'));
+    saveSettings(s)
+      // Guardar actualiza a cópia local: sem isto, a próxima abertura podia ler a cópia antiga
+      // por até 5 minutos e mostrar as definições de antes da alteração.
+      .then(() => writeCache('api:settings', { settings: s }))
+      .catch(() => toast.error('Não foi possível guardar as definições'));
   }, 700);
 
   const update = useCallback((p: Partial<Settings>) => {
@@ -105,27 +110,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [update]);
 
   useEffect(() => {
-    getSettings({})
-      .then(({ settings: s }) => {
-        if (s) {
-          const merged: Settings = {
-            ...DEFAULT_SETTINGS, ...s,
-            latitude: s.latitude ?? DEFAULT_SETTINGS.latitude,
-            longitude: s.longitude ?? DEFAULT_SETTINGS.longitude,
-            observerAltitudeM: s.observerAltitudeM ?? 0,
-            defaultTarget: s.defaultTarget === 'Lua' ? 'Lua' : 'Sol',
-          };
-          setSettings(merged);
-          setTarget(merged.defaultTarget);
-        }
-      })
+    // Definições: cópia em cache (5 min) evita uma invocação a cada abertura da app; cópia velha
+    // aparece já no ecrã e é renovada a seguir. Ver `src/lib/netCache.ts`.
+    cachedCall({
+      key: 'api:settings',
+      ttlMs: TTL_SETTINGS_MS,
+      fetcher: () => getSettings({}),
+      onValue: ({ settings: s }) => {
+        if (!s) return;
+        const merged: Settings = {
+          ...DEFAULT_SETTINGS, ...s,
+          latitude: s.latitude ?? DEFAULT_SETTINGS.latitude,
+          longitude: s.longitude ?? DEFAULT_SETTINGS.longitude,
+          observerAltitudeM: s.observerAltitudeM ?? 0,
+          defaultTarget: s.defaultTarget === 'Lua' ? 'Lua' : 'Sol',
+        };
+        setSettings(merged);
+        setTarget(merged.defaultTarget);
+      },
+    })
       .catch(() => toast.error('Não foi possível ler as definições'))
       .finally(() => setLoaded(true));
-    getIssTle({})
-      .then((t) => {
+    // TLE da ISS: vale horas — com cópia em cache só se pede de 6 em 6 horas.
+    cachedCall({
+      key: 'api:issTle',
+      ttlMs: TTL_ISS_TLE_MS,
+      fetcher: () => getIssTle({}),
+      onValue: (t) => {
         localStorage.setItem('issTle', JSON.stringify(t));
         setSat(makeSat(t.line1, t.line2)); setTleAt(t.fetchedAt);
-      })
+      },
+    })
       .catch(() => {
         // Usa os últimos dados guardados no telemóvel (válidos alguns dias)
         const saved = localStorage.getItem('issTle');

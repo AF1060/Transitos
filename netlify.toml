@@ -23,3 +23,32 @@
   from = "/*"
   to = "/index.html"
   status = 200
+
+# Cache dos estáticos (poupança de banda). Os ficheiros em /assets/ têm o hash do conteúdo no
+# nome — mudar o código muda o nome, por isso podem ser guardados "para sempre". As imagens do
+# visor e os ícones não mudam entre deploys: 30 dias. O index.html tem de ser sempre revalidado,
+# senão o telemóvel ficava preso numa versão antiga depois de um deploy.
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/visor/*"
+  [headers.values]
+    Cache-Control = "public, max-age=2592000"
+
+[[headers]]
+  for = "/*.png"
+  [headers.values]
+    Cache-Control = "public, max-age=2592000"
+
+[[headers]]
+  for = "/*.ico"
+  [headers.values]
+    Cache-Control = "public, max-age=2592000"
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache, must-revalidate"
