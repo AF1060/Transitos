@@ -22,7 +22,7 @@ const ok = (cond: boolean, msg: string) => {
 const t0 = Date.UTC(2026, 5, 21, 12, 0, 0);
 const home = { lat: 38.7223, lon: -9.1393, alt: 100 };
 const pTurn: Plane = {
-  icao24: 't1', callsign: 'TURN1', country: 'PT', posTime: t0 / 1000,
+  icao24: 't1', callsign: 'TURN1', typeCode: 'A320', posTime: t0 / 1000,
   lat: home.lat, lon: home.lon, altM: 10000, velocity: 250, track: 90, vrate: 0,
   turn: 4, maneuvering: false,
 };
@@ -55,7 +55,7 @@ const lonF = home.lon + pEnu[0] / (111.1 * Math.cos(home.lat * DEG));
 // elipsoidal do avião tem de somar essa altura base, senão fica ~1,9° abaixo da LOS.
 const altM = obsHeightKm(home) * 1000 + pEnu[2] * 1000;
 const pFast: Plane = {
-  icao24: 'fast01', callsign: 'FAST1', country: 'PT', posTime: tFast / 1000,
+  icao24: 'fast01', callsign: 'FAST1', typeCode: 'A320', posTime: tFast / 1000,
   lat: latF, lon: lonF, altM, velocity: 250, track: 90, vrate: 0,
   maneuvering: false,
 };

@@ -10,6 +10,7 @@ import { PLANE_PATH, RADAR_CARDINALS, radarScreenHeadingDeg, radarSymbol, radarX
 import { compass } from '../lib/geo';
 import { Navigation } from 'lucide-react';
 import { bodyTopo, fieldOfView } from '../lib/astro';
+import { easyToSee, sizeLabel, wingspanOf } from '../lib/planeSize';
 import { fmtCoord, fmtIn, fmtNum, fmtTime, mapsUrl } from '../lib/format';
 import CalibPanel from '../components/CalibPanel';
 import DiscDiagram from '../components/DiscDiagram';
@@ -134,6 +135,11 @@ export default function Aircraft() {
                 <span className="text-sm tabular-nums">{fmtIn((p.entry ?? p.closest) - now)}</span>
               </div>
               <div className="text-xs text-muted-foreground">{fmtNum(p.plane.altM, 0)} m · {fmtNum(p.rangeKm, 0)} km · ± {fmtNum(p.errDeg, 2)}° / ± {fmtNum(p.errS, 0)} s · dados {p.trust}{p.plane.maneuvering ? ' ⚠ manobra' : ''}</div>
+              <div className={cn('text-xs', easyToSee(p.sizePct) ? 'text-muted-foreground' : 'text-chart-4')}>
+                {sizeLabel(p.sizePct, !p.wingKnown)}
+                {p.plane.typeCode ? ` · ${p.plane.typeCode} (${fmtNum(wingspanOf(p.plane.typeCode).m, 1)} m)` : ' · tipo desconhecido'}
+                {!easyToSee(p.sizePct) && ' — não conta para a calibração'}
+              </div>
               <div className={cn('mt-1 text-xs', p.confidence === 'baixa' ? 'text-muted-foreground' : 'text-primary')}>
                 {p.entry ? `No seu local: passa a ${fmtNum(p.minSep, 2)}° do centro · ${fmtNum(p.inDiscS, 1)} s no disco · confiança ${p.confidence}` : `No seu local, fica a ${fmtNum(p.minSep, 1)}° do centro — não passa aqui; só num dos locais abaixo.`}
               </div>
@@ -293,6 +299,10 @@ function PlaneDetail({ p, onClose }: { p: PlanePrediction | null; onClose: () =>
             <Kv k="Entrada no disco" v={fmtTime(p.entry, true)} />
             <Kv k="Margem de erro" v={`± ${fmtNum(p.errS, 0)} s · ± ${fmtNum(p.errDeg, 2)}° · dados ${p.trust}${p.plane.maneuvering ? ' ⚠ manobra' : ''}`} />
             <Kv k="Distância · altitude" v={`${fmtNum(p.rangeKm, 1)} km · ${fmtNum(p.plane.altM, 0)} m`} />
+            <Kv
+              k="Tamanho aparente"
+              v={`${sizeLabel(p.sizePct, !p.wingKnown)}${p.plane.typeCode ? ` · ${p.plane.typeCode} ${fmtNum(wingspanOf(p.plane.typeCode).m, 1)} m` : ''}`}
+            />
             <Kv k="Velocidade · rumo" v={`${fmtNum(p.plane.velocity * 3.6, 0)} km/h · ${fmtNum(p.plane.track, 0)}°`} />
           </div>
           <div className="flex justify-end">

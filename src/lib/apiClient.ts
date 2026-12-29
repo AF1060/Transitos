@@ -16,7 +16,9 @@ async function call<TOut>(name: string, input?: unknown): Promise<TOut> {
 
 // --- Aviões ---
 export interface RawPlane {
-  icao24: string; callsign: string; country: string; posTime: number;
+  icao24: string; callsign: string; posTime: number;
+  /** Tipo ICAO ("B738"). Exports antigos chamavam-lhe `country`. */
+  typeCode: string;
   lat: number; lon: number; altM: number; velocity: number; track: number; vrate: number;
 }
 export interface AircraftResult { planes: RawPlane[]; time: number; source: string; remaining?: number; resetAt?: number }

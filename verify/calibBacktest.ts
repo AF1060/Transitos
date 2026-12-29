@@ -142,7 +142,7 @@ function main() {
       if (dtS < MIN_DT_S || dtS > 1200) continue;
       const jumpKm = haversineKm({ lat: a.lat, lon: a.lon }, { lat: b.lat, lon: b.lon });
       if (jumpKm > (a.speed * dtS) / 1000 + 50) continue; // salto impossível = callsign reutilizado
-      const p: Plane = { icao24: 'x', callsign: a.key, country: 'PT', posTime: a.tMs / 1000,
+      const p: Plane = { icao24: 'x', callsign: a.key, typeCode: 'A320', posTime: a.tMs / 1000,
         lat: a.lat, lon: a.lon, altM: a.altM, velocity: a.speed, track: a.track, vrate: 0 };
       // δ ótimo: absorve a quantização do timestamp antes de medir o erro de posição
       let best = { e: Infinity, d: 0 };
@@ -202,7 +202,7 @@ function main() {
   for (const v of byKey.values()) {
     for (let i = 0; i < v.length; i++) {
       const a = v[i];
-      const p: Plane = { icao24: 'x', callsign: a.key, country: 'PT', posTime: a.tMs / 1000,
+      const p: Plane = { icao24: 'x', callsign: a.key, typeCode: 'A320', posTime: a.tMs / 1000,
         lat: a.lat, lon: a.lon, altM: a.altM, velocity: a.speed, track: a.track, vrate: 0 };
       for (const h of HORIZONS) {
         const target = a.tMs + h * 1000;

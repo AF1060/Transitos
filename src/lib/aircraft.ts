@@ -1,10 +1,17 @@
 import { bodyTopo, bodyEcefKm, Target, bodyLiftDeg, planeLiftDeg, liftEnu } from './astro';
 import { DEG, LatLon, destination, geodeticToEcef, obsEcef, obsHeightKm, ecefToGeodetic, enuVec, azElFromEnu, skyOffset, len, haversineKm, bearingDeg, rayEarth, norm, sub } from './geo';
 import type { SkyPoint } from './iss';
+import { discPct, wingspanOf } from './planeSize';
 import { offsetBand, OffsetBand, OFFSET_FRAC, tiltByEl } from './offset';
 
 export interface Plane {
-  icao24: string; callsign: string; country: string; posTime: number;
+  icao24: string; callsign: string; posTime: number;
+  /**
+   * Código ICAO do tipo de avião ("B738", "A320"). O feed manda-o em `"t"`; durante muito tempo
+   * ficou guardado num campo chamado `country` (nunca lido, e o feed não manda país). É o que
+   * permite estimar a envergadura — ver `src/lib/planeSize.ts`.
+   */
+  typeCode: string;
   lat: number; lon: number; altM: number; velocity: number; track: number; vrate: number;
   /** Rotação constante detetada (deg/s, + = horário); 0/omitido = reto. Ver turnRate(). */
   turn?: number;
@@ -26,6 +33,12 @@ export interface PlanePrediction {
    * está sistematicamente alto ou baixo (refracção, altitude, `vrate`).
    */
   dRight: number; dUp: number;
+  /**
+   * Quanto do disco o avião tapa, em % do diâmetro, e se a envergadura foi estimada (tipo
+   * desconhecido → valor típico, a UI mostra "≈"). Abaixo de 10 % é «difícil de ver» e não
+   * conta para a calibração (`src/lib/planeSize.ts`).
+   */
+  sizePct: number; wingKnown: boolean;
 }
 
 /** Correções mais velhas que isto não servem para prever (plane-transit descarta >30 s). */
@@ -356,11 +369,14 @@ export function predict(p: Plane, home: LatLon, target: Target, now: number, max
   }
   const confidence = best.sep + errDeg <= r ? 'alta' : best.sep <= r + errDeg ? 'média' : 'baixa';
   const trust: PlanePrediction['trust'] = ageS < 6 ? 'alta' : ageS < 15 ? 'média' : 'baixa';
+  // Tamanho aparente no instante mais próximo: envergadura (pelo tipo) sobre a distância.
+  const wing = wingspanOf(p.typeCode);
   return {
     plane: p, closest: best.t, minSep: best.sep, entry, marginEntry,
     inDiscS: entry !== null && exit !== null ? (exit - entry) / 1000 : 0,
     errDeg, errS, rangeKm: at.range, confidence, trust, radiusDeg: r, alternatives,
     dRight: at.x, dUp: at.y,
+    sizePct: discPct(wing.m, at.range, 2 * r), wingKnown: wing.known,
   };
 }
 export function planeTrack(p: Plane, home: LatLon, target: Target, center: number, maxDeg: number): SkyPoint[] {

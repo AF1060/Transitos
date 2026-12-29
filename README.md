@@ -307,6 +307,36 @@ regra passou a ser explícita e testável — `radarSymbol(passesNearDisc)` em `
 um traço curto do rumo** para todo o resto (o rumo continua a ler-se, sem competir com o que
 interessa). A legenda foi ajustada. Testes: **R7** (novo) em `verify/radarDiscCheck.ts`.
 
+### 17. Tamanho aparente do avião — "isto vê-se?" (2026-12-29)
+
+O que decide se um trânsito se vê não é a distância nem a altitude: é a **envergadura dividida
+pela distância**. O Sol e a Lua têm 0,54° de diâmetro; **10 % do disco** são 0,054° = **3,2′**.
+Como o tamanho aparente cai com a distância, este filtro é, na prática, um filtro de distância:
+
+| Envergadura | 10 km | 20 km | 30 km | 40 km | 60 km |
+|---|---|---|---|---|---|
+| A320/B737 — 35,8 m | 38 % | 19 % | 12,7 % | 9,5 % | 6,3 % |
+| ATR-72 — 27 m | 29 % | 14 % | 9,6 % | 7,2 % | 4,8 % |
+| B777 — 61 m | 65 % | 32 % | 21 % | 16 % | 11 % |
+
+- **De onde vem a envergadura**: o feed (formato tar1090) manda o **tipo** em `"t"`
+  (ex.: `"B738"`) e a app guardava-o num campo chamado `country` — que **nunca era lido** (o
+  feed não manda país). Passou a chamar-se **`typeCode`** e alimenta a tabela
+  `WINGSPAN_M` (`src/lib/planeSize.ts`, 58 tipos). Tipos desconhecidos usam o valor típico de
+  um narrowbody e ficam marcados (`known: false`) — a UI mostra "≈".
+- **Onde se vê**: na lista de passagens ("12 % do disco · A320 (35,8 m)"), no detalhe do voo
+  ("Tamanho aparente") e no painel de calibração.
+- **Decisão (etiqueta suave, 2026-12-29)**: **nada é escondido**. As passagens abaixo de 10 %
+  aparecem marcadas **«difícil de ver — X % do disco»** e **não contam para a calibração** — um
+  "não vi" num risco de 4 % não é erro do modelo. Com teleobjectiva um avião a 6 % ainda se vê
+  atravessar, e um filtro duro teria escondido passagens como as de 28/12 que confirmaram o
+  modelo.
+- **No registo**: `PredLogEntry.sizePct` (o diâmetro do disco usado é o **daquele instante** —
+  a Lua varia ~10 % entre apogeu e perigeu) e nova coluna `tamanho_disco_pct` no CSV. Linhas
+  antigas ficam com `null`, não se inventa.
+- Testes: **`verify/sizeCheck.ts`** (W1–W5: tabela, matemática, limite dos 10 %, integração com
+  `predict()`, registo/CSV/JSON e compatibilidade com exports antigos).
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|
@@ -324,6 +354,7 @@ interessa). A legenda foi ajustada. Testes: **R7** (novo) em `verify/radarDiscCh
 | `verify/numberCheck.ts` (U1–U5, numeração das passagens) | ✅ (2026-12-29) |
 | `verify/moonImageCheck.ts` (F1–F4, fotos da fase) | ✅ (2026-12-29) |
 | `verify/radarDiscCheck.ts` R6–R7 (banda de 8°, símbolo do radar) | ✅ (2026-12-29) |
+| `verify/sizeCheck.ts` (W1–W5, tamanho aparente) | ✅ (2026-12-29) |
 | Restantes harnesses (`ephem`, `phase`, `libParity`, `skyPath`, `radarDisc`, `descent`, `timing`, `transit`) | ✅ (2026-12-29) |
 
 Branch **`arena/7158b987-transitos`** pushed (`3025d58` trabalho completo + `2584ca4` recheck);
