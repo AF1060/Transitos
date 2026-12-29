@@ -4,7 +4,8 @@ import { useAircraft } from '../context/AircraftContext';
 import { numberedPasses, planeOffset, PlanePrediction, TRACK_COLORS } from '../lib/aircraft';
 import { bodyTopo, moonInfo } from '../lib/astro';
 import { fmtNum } from '../lib/format';
-import { DEG, skyOffset } from '../lib/geo';
+import { moonPhaseImage, PHASE_PAD, phaseTransform } from '../lib/moonPhase';
+import { skyOffset } from '../lib/geo';
 import { cn } from '../lib/utils';
 
 const ZOOMS = [2, 5, 15];
@@ -37,6 +38,8 @@ export default function Visor({ predictions, now }: { predictions: PlanePredicti
 
   const body = bodyTopo(target, new Date(now), home);
   const moon = target === 'Lua' ? moonInfo(new Date(now)) : null;
+  // Foto da fase: seis originais do utilizador (uma por fase), recortadas à mesma escala.
+  const phaseImg = moon ? moonPhaseImage(moon.angle, moon.illum) : null;
   const k = 100 / (fovDeg / 2); // unidades SVG por grau
   const r = Math.max(body.radiusDeg * k, 4); // raio do disco (mín. legível)
   const rBand = (body.radiusDeg + settings.marginDegrees) * k;
@@ -84,27 +87,18 @@ export default function Visor({ predictions, now }: { predictions: PlanePredicti
   const path = (pts: { x: number; y: number }[]) =>
     pts.map((q, i) => `${i ? 'L' : ''}${(q.x * k).toFixed(1)} ${(-q.y * k).toFixed(1)}`).join(' ');
 
-  // Terminador da fase: arco do círculo pelo lado escuro + elipse do terminador.
-  // crescente (0-180°) = luz à direita; rx = r·|cos θ|.
-  // Direções SVG (y para baixo): arco de cima→baixo sweep=0 passa pela esquerda;
-  // arco de baixo→cima sweep=0 passa pela DIREITA (sweep=1, esquerda) — daí o
-  // eSweep abaixo; lua nova cai naturalmente (rx = r fecha o disco inteiro).
-  const phaseD = (() => {
-    if (!moon || moon.illum >= 0.97) return '';
-    const c = Math.cos(moon.angle * DEG);
-    const rx = Math.abs(c) * r;
-    const waxing = moon.angle < 180;
-    const cSweep = waxing ? 0 : 1;
-    const eSweep = waxing === (c > 0) ? 0 : 1;
-    return `M 0 ${-r} A ${r} ${r} 0 0 ${cSweep} 0 ${r} A ${rx} ${r} 0 0 ${eSweep} 0 ${-r} Z`;
-  })();
-
-  // Terminador: o lado iluminado aponta para o Sol NO QUADRO (ângulo de posição Sol–Lua),
-  // não para a direita fixa — rodamos o path para alinhar +x com a direção do Sol.
+  // O lado iluminado aponta para o Sol NO QUADRO (ângulo de posição Sol–Lua): nas fotos a luz
+  // está sempre à direita (crescente) ou à esquerda (minguante), por isso roda-se a foto toda
+  // até o limbo iluminado ficar virado para o Sol — como se olhasse para o céu.
   const sunOff = moon ? skyOffset(body.enu, bodyTopo('Sol', new Date(now), home).enu) : null;
-  const phaseRot = sunOff && Math.abs(sunOff.x) + Math.abs(sunOff.y) > 1e-9
-    ? `rotate(${((Math.atan2(-sunOff.y, sunOff.x) * 180) / Math.PI).toFixed(1)})`
-    : undefined;
+  const phaseRotDeg = sunOff && Math.abs(sunOff.x) + Math.abs(sunOff.y) > 1e-9
+    ? (Math.atan2(-sunOff.y, sunOff.x) * 180) / Math.PI
+    : null;
+  const photoTf = phaseImg ? phaseTransform(phaseRotDeg, phaseImg.mirror) : undefined;
+  // Uma só fonte para o desenho do corpo: a foto da fase (Sol = foto fixa) ou nada (lua nova).
+  // A foto tem margem de céu (`PHASE_PAD`), por isso é desenhada maior: quem fica com o raio r
+  // é o disco lunar, não a imagem.
+  const discSrc: string | null = target === 'Lua' ? (phaseImg?.src ?? null) : '/visor/sun.jpg';
 
   // Próxima passagem pelo DISCO DESTE LOCAL (ou a decorrer)
   const next = predictions
@@ -122,13 +116,21 @@ export default function Visor({ predictions, now }: { predictions: PlanePredicti
 
         {/* corpo — a cor natural mantém-se sempre; abaixo do horizonte só atenua */}
         <g opacity={belowHorizon ? 0.5 : 1}>
-          <image
-            href={target === 'Lua' ? '/visor/lua.png' : '/visor/sun.jpg'}
-            x={-r} y={-r} width={2 * r} height={2 * r}
-            preserveAspectRatio="xMidYMid slice"
-            clipPath="url(#visor-disc)"
-          />
-          {phaseD && <path d={phaseD} fill="#000" fillOpacity={0.98} clipPath="url(#visor-disc)" transform={phaseRot} />}
+          {discSrc === null ? (
+            // Lua nova: não há nada para fotografar — disco quase negro, com a orla marcada.
+            <circle r={r} fill="#0b0b0e" clipPath="url(#visor-disc)" />
+          ) : (
+            <image
+              href={discSrc}
+              x={target === 'Lua' ? -r * PHASE_PAD : -r}
+              y={target === 'Lua' ? -r * PHASE_PAD : -r}
+              width={target === 'Lua' ? 2 * r * PHASE_PAD : 2 * r}
+              height={target === 'Lua' ? 2 * r * PHASE_PAD : 2 * r}
+              preserveAspectRatio="xMidYMid slice"
+              clipPath="url(#visor-disc)"
+              transform={target === 'Lua' ? photoTf : undefined}
+            />
+          )}
           <circle r={r} fill="none" stroke={visColor} strokeWidth={0.6}
             strokeDasharray={belowHorizon ? '2 2' : undefined} opacity={0.85} />
         </g>

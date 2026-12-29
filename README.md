@@ -255,6 +255,35 @@ o utilizador queria dar. Passam a ser cinco, com a previsão à vista ("A previs
 "Mais acima" = o erro real era menor do que o previsto. O `dRight`/`dUp` gravados continuam a ser
 a medida; isto é a leitura humana dela. CSV: a coluna `passou` passa a aceitar `certo`.
 
+### 15. Fases da Lua com as fotografias do utilizador (2026-12-29)
+
+O visor pintava a fase por cima de uma foto de lua cheia (`public/visor/lua.png`) com uma máscara
+geométrica (arco + elipse do terminador). Funcionava, mas o terminador era uma elipse ideal: sem
+sombras rasantes, sem crateras a saltar na orla e com o bordo da máscara a notar-se. O utilizador
+enviou **seis fotografias suas**, uma por fase, e são elas que passam a ser mostradas.
+
+| Fase (iluminação) | Ficheiro | Notas |
+|---|---|---|
+| < 2 % — Lua Nova | — | disco quase negro (não há nada para fotografar) |
+| > 98 % — Lua Cheia | `fases/cheia.webp` | |
+| < 34 % crescente / minguante | `fases/crescente.webp` · `fases/minguante.webp` | |
+| 34–66 % crescente / minguante | `fases/quarto-crescente.webp` · `fases/quarto-minguante.webp` | |
+| 66–98 % crescente | `fases/gibosa.webp` | |
+| 66–98 % minguante | `fases/gibosa.webp` **espelhada** | falta a foto; pedida ao utilizador |
+
+- **Recorte igual para todas**: disco de 202 px centrado, margem de céu de 1,445 × o diâmetro
+  (`PHASE_PAD`) e 512 × 512 px. A margem não é decorativa: a foto roda para o limbo iluminado
+  apontar ao Sol (ângulo de posição Sol–Lua), e sem margem o canto do quadrado rodava por cima do
+  disco e "mordia" o limbo.
+- **O espelho é aplicado ANTES da rotação** (`rotate(θ) scale(-1,1)`: no SVG o último é o
+  primeiro a aplicar) — senão a luz ia para o lado errado.
+- **Nome e desenho não podem divergir**: `moonPhaseImage()` usa os mesmos limites de iluminação
+  que `moonPhaseName()` (secção 14b). Havia um teste a confirmá-lo para um ano inteiro.
+- **Peso**: as seis juntas dão **52 KB** em WebP (contra 253 KB do `lua.png`, que fica no
+  repositório mas já não é usado). O visor só descarrega a fase do momento.
+- Testes: **`verify/moonImageCheck.ts`** (F1–F4: mapa das fases, nome ↔ imagem num ano, ficheiros
+  512 × 512 e leves, espelho depois da rotação).
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|
@@ -270,6 +299,7 @@ a medida; isto é a leitura humana dela. CSV: a coluna `passou` passa a aceitar 
 | `verify/navCheck.ts` (N1–N4, volta à página depois de recarregar) | ✅ (2026-12-29) |
 | `verify/moonNameCheck.ts` (M1–M4, nome da fase vs iluminação, ano inteiro) | ✅ (2026-12-29) |
 | `verify/numberCheck.ts` (U1–U5, numeração das passagens) | ✅ (2026-12-29) |
+| `verify/moonImageCheck.ts` (F1–F4, fotos da fase) | ✅ (2026-12-29) |
 | Restantes harnesses (`ephem`, `phase`, `libParity`, `skyPath`, `radarDisc`, `descent`, `timing`, `transit`) | ✅ (2026-12-29) |
 
 Branch **`arena/7158b987-transitos`** pushed (`3025d58` trabalho completo + `2584ca4` recheck);
