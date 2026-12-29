@@ -4,6 +4,7 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
 import { AircraftProvider } from './context/AircraftContext';
 import Layout from './components/Layout';
+import LastRoute from './components/LastRoute';
 import Now from './pages/Now';
 import Aircraft from './pages/Aircraft';
 import Iss from './pages/Iss';
@@ -28,6 +29,7 @@ export default function App() {
               <Route path="/definicoes" element={<SettingsPage />} />
             </Route>
           </Routes>
+          <LastRoute />
         </BrowserRouter>
       </AircraftProvider>
     </AppProvider>

@@ -42,7 +42,7 @@ export default function ObservationDialog({ open, onOpenChange, prefill }: {
   if (!prefill) return null;
 
   const save = () => {
-    saveObservation({
+    const draft = {
       id: observationId(prefill.icao24, prefill.entry),
       icao24: prefill.icao24,
       callsign: callsign.trim(),
@@ -52,7 +52,15 @@ export default function ObservationDialog({ open, onOpenChange, prefill }: {
       altM: Math.max(0, Math.round(Number(altM) || 0)),
       seen,
       notes: notes.trim(),
-    });
+    };
+    // Se o armazenamento estiver cheio/bloqueado, avisa em vez de rebentar o diálogo (que era
+    // mais uma forma de a página "saltar" para o lado errado).
+    try {
+      saveObservation(draft);
+    } catch {
+      toast.error('Não foi possível guardar (armazenamento cheio ou modo privado).');
+      return;
+    }
     toast.success('Observação guardada neste dispositivo');
     onOpenChange(false);
   };

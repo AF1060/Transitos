@@ -204,6 +204,57 @@ avião a 5,1° do centro) a resposta honesta era a primeira, mas não havia onde
   (não se inventa o que não foi medido).
 - Testes: `verify/predLogCheck.ts` **P9**.
 
+### 14. Gravar deixou de atirar para "Agora" · fase da Lua · números no visor (2026-12-29)
+
+**a) A app ia para "Agora" depois de gravar uma observação.**
+Não havia `navigate` nenhum no código: a app *nunca* navegou sozinha. O que acontecia era um
+**recarregamento da página** (telemóvel, separador em segundo plano) e, com ele, dois problemas
+de raiz:
+
+- `netlify.toml` não tinha *fallback* de SPA — só `/api/*`. Qualquer recarregamento fora de `/`
+  (`/avioes`, `/iss`, …) dava **404** da Netlify, porque não existe ficheiro nesse caminho.
+- Mesmo quando voltava a arrancar, a app começava sempre na rota inicial.
+
+Correções: regra `/* → /index.html 200` (depois das de `/api/*`) e `LastRoute`
+(`src/lib/lastRoute.ts` + `src/components/LastRoute.tsx`): a página actual fica em
+`sessionStorage` e **só um recarregamento** volta a ela — uma abertura nova (ícone, link
+partilhado) continua a começar em "Agora", porque aí manda o URL. Só caminhos internos são
+aceites (`//host` e `https://…` são recusados). O "Guardar" da observação passou a ter
+`try/catch`: se o armazenamento estiver cheio (ou modo privado), aparece um aviso em vez de o
+diálogo rebentar. Testes: **`verify/navCheck.ts`** (N1–N4).
+
+**b) Nome da fase da Lua contradizia o desenho.**
+O nome saía de `Math.round(angle / 45) % 8` — oito fatias iguais do ângulo Sol–Lua. O ângulo e a
+fracção iluminada não andam ao mesmo ritmo (órbita elíptica), por isso a app podia escrever
+"Quarto Minguante" com **72 %** do disco aceso. Agora o nome sai da **iluminação** (o que se vê)
+e a direcção (crescente/minguante) do ângulo — `moonPhaseName()` em `src/lib/astro.ts`, espelhado
+em `netlify/functions/_astro_legacy.ts` (paridade verificada). Testes:
+**`verify/moonNameCheck.ts`** (M1–M4, inclui um ano inteiro a cada 6 h: nenhum nome contradiz a
+iluminação). As imagens por fase continuam por pedir — se a máscara do terminador não chegar, a
+alternativa é uma foto real por fase em vez de `lua.png` + máscara.
+
+**c) Linhas numeradas no visor (ideia do utilizador, sem ser cópia).**
+Cada passagem que ainda vai acontecer dentro da banda do disco leva um número — **01, 02, 03** —
+com a **sua cor** (`TRACK_COLORS`: chart-2, chart-4, chart-1). O número é o **mesmo** na lista de
+passagens (badge à frente do indicativo): é isso que liga o desenho à lista. Onde nos separamos da
+app de referência (que põe uma etiqueta escura no início da risca):
+
+- o número fica **no ponto exacto em que o traçado atravessa a orla** do disco (ou no ponto mais
+  próximo do centro, se só passa perto) — ao lado daquilo que identifica;
+- **cruza o disco**: linha cheia + dois círculos vazados na orla (entra/sai) + contagem no fim da
+  etiqueta. **Passa ao lado**: tracejado, sem marcas. A diferença vê-se sem legenda;
+- só **3** passagens levam número (`MAX_NUMBERED`); o resto fica como fundo, discreto — senão o
+  número deixava de querer dizer nada. Testes: **`verify/numberCheck.ts`** (U1–U5).
+
+**d) "Por onde passou?" agora é relativo à previsão.**
+As quatro opções antigas (Acima / Abaixo / Esquerda / Direita) não diziam de quê — acima do
+disco? do centro? — e não havia como responder "a previsão estava certa", que é a informação que
+o utilizador queria dar. Passam a ser cinco, com a previsão à vista ("A previsão diz que passa
+**3,5° à direita do centro**. Comparado com isso, o avião passou onde?"):
+**No sítio previsto** · Mais acima · Mais abaixo · Mais à esquerda · Mais à direita · Não sei.
+"Mais acima" = o erro real era menor do que o previsto. O `dRight`/`dUp` gravados continuam a ser
+a medida; isto é a leitura humana dela. CSV: a coluna `passou` passa a aceitar `certo`.
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|
@@ -216,6 +267,10 @@ avião a 5,1° do centro) a resposta honesta era a primeira, mas não havia onde
 | `verify/radarDiscCheck.ts` (R1–R6) | ✅ (2026-12-11) |
 | `verify/descentCheck.ts` (D1–D6) | ✅ (2026-12-11) |
 | `verify/calibBacktest.ts` sobre 5 731 fixos + fixture de 10 s | ✅ |
+| `verify/navCheck.ts` (N1–N4, volta à página depois de recarregar) | ✅ (2026-12-29) |
+| `verify/moonNameCheck.ts` (M1–M4, nome da fase vs iluminação, ano inteiro) | ✅ (2026-12-29) |
+| `verify/numberCheck.ts` (U1–U5, numeração das passagens) | ✅ (2026-12-29) |
+| Restantes harnesses (`ephem`, `phase`, `libParity`, `skyPath`, `radarDisc`, `descent`, `timing`, `transit`) | ✅ (2026-12-29) |
 
 Branch **`arena/7158b987-transitos`** pushed (`3025d58` trabalho completo + `2584ca4` recheck);
 tag de segurança **`backup/pre-merge-3025d58-final`** no GitHub.

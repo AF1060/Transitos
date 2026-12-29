@@ -15,3 +15,11 @@
   from = "/api/*"
   to = "/.netlify/functions/:splat"
   status = 200
+
+# SPA: qualquer rota do frontend (/avioes, /iss, …) tem de devolver o index.html. Sem isto,
+# recarregar a página fora da raiz dava 404 da Netlify — e um recarregamento era o que atirava
+# o utilizador de volta para "Agora". Tem de ficar DEPOIS das regras /api/*.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

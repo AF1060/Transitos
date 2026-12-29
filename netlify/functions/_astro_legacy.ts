@@ -94,13 +94,33 @@ export function bodyTopo(target: Target, date: Date, obs: LatLon): BodyState {
   return { az, el, elGeo, distKm: range, radiusDeg: r, diamDeg: 2 * r, enu };
 }
 
+/**
+ * Nome da fase a partir da FRACÇÃO ILUMINADA (o que se vê), com a direcção (a crescer ou a
+ * minguar) dada pelo ângulo Sol-Lua.
+ *
+ * Antes usava-se `names[Math.round(angle / 45) % 8]`: dividia a volta em 8 fatias iguais. O
+ * problema é que o ângulo e a fracção iluminada não andam ao mesmo ritmo (a órbita é elíptica):
+ * em 2026-12-29 o ângulo já valia 254° — a fatia "Quarto Minguante" — quando o disco ainda
+ * estava 64 % iluminado, que é uma gibosa. Resultado: a app dizia "Quarto Minguante" com um
+ * disco claramente giboso. As fatias abaixo são em iluminação, por isso o nome nunca contradiz
+ * o desenho (nem a opacidade, que também vem da iluminação).
+ */
+export function moonPhaseName(angleDeg: number, illum: number): string {
+  const waning = angleDeg >= 180;
+  if (illum < 0.02) return 'Lua Nova';
+  if (illum > 0.98) return 'Lua Cheia';
+  if (illum < 0.34) return waning ? 'Minguante' : 'Crescente';
+  if (illum < 0.66) return waning ? 'Quarto Minguante' : 'Quarto Crescente';
+  return waning ? 'Minguante Gibosa' : 'Crescente Gibosa';
+}
+
 export function moonInfo(date: Date) {
   const t = Astronomy.MakeTime(date);
   const illum = Astronomy.Illumination(Astronomy.Body.Moon, t).phase_fraction;
   const angle = Astronomy.MoonPhase(t);
-  const names = ['Lua Nova', 'Crescente', 'Quarto Crescente', 'Crescente Gibosa', 'Lua Cheia', 'Minguante Gibosa', 'Quarto Minguante', 'Minguante'];
-  const name = names[Math.round(angle / 45) % 8];
-  return { illum, angle, name };
+  const name = moonPhaseName(angle, illum);
+  const waxing = angle < 180;
+  return { illum, angle, name, waxing };
 }
 
 export function riseSet(target: Target, date: Date, obs: LatLon, fromNow = false) {
