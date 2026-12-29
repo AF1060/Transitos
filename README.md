@@ -500,6 +500,48 @@ temporário: doc → skip · doc em subpasta → skip · código → build · se
 → build · e ainda a estrutura do `netlify.toml` (publish/functions/Node 20, ordem dos redirects
 com a SPA **depois** de `/api/*`, cabeçalhos de cache).
 
+### 23. Plano até 27 de Janeiro de 2027 (deploys bloqueados)
+
+**Data dada pelo utilizador**: os créditos de build repõem-se a **27/01/2027**. Até lá a Netlify
+mantém **production deploys** parados (os sites publicados continuam no ar).
+
+**Estado**: `main` está **seis commits à frente** do site (#44 → #48). O site em produção funciona
+com o código do #43 (radar híbrido, banda de 8°, tamanho aparente). Nada está partido.
+
+**Regras para este mês**
+
+1. **Um PR por tema**, não um por alteração — cada merge é uma tentativa de build.
+2. **`main` sempre verde**: `tsc -b`, `npm run build` e os 18 harnesses antes de cada merge. Um
+   erro que chegue a `main` só se descobre... em produção, e produção está bloqueada.
+3. Nada que **exija verificação em produção** para estar correcto (ex.: mudanças de deploy,
+   domínios, variáveis de ambiente).
+4. Commits só de documentação são dispensados pelo `ignore` da §22 — não gastam build.
+
+**Ver o que está novo já, sem gastar créditos**: `netlify dev` corre o site **no próprio
+computador** (com as funções e as variáveis do site, que o CLI vai buscar sozinho):
+
+```
+cd $HOME\Desktop\Transitos-main\Transitos-main
+netlify dev
+```
+
+Abre `http://localhost:8888` — é o código de `main`, com o diálogo "Registar observação" novo, o
+«Por onde passou?» e o carimbo em Definições. `Ctrl+C` para parar. Nota: os dados guardados no
+navegador do PC são outros (as observações do telemóvel ficam no telemóvel).
+
+**Checklist do dia 27/01**
+
+1. Netlify → site `sollua` → **Deploys** → **Trigger deploy** → **Deploy site**
+   (ou, no PC, `netlify deploy --prod`).
+2. **Definições → Sobre** deve mostrar `v2.0.0 · build <SHA do main>` — se mostrar `local` ou nada,
+   o deploy não chegou.
+3. **Aviões**: confirmar a banda de 8°, o tamanho aparente ("N % do disco") e o radar híbrido.
+4. Observar uma passagem e registar: o diálogo deve mostrar a previsão no topo e perguntar
+   **«Por onde passou?»**; a linha correspondente no painel de calibração fica respondida (não
+   "não olhei").
+5. Exportar o CSV das observações e confirmar as **16 colunas** (`cruzou`, `sep_min_deg`, …,
+   `previsao_id`).
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|
