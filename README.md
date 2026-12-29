@@ -432,6 +432,46 @@ e as estatísticas deixavam de responder.
 - Juntar alterações: menos commits em `main` = menos builds. (O trabalho continua a chegar por PR;
   só se evita o "merge a cada meia hora".)
 
+### 21. Estudo do "modo poupança" (2026-12-29)
+
+**Pergunta**: com a conta Netlify em créditos operacionais (produção bloqueada), vale a pena um
+modo de poupança na app?
+
+**Resposta, com os números do próprio painel *Observability* do projecto** (última hora, site
+`sollua`): **107 pedidos**, **2,4 MB** de banda, *functions* 45,8 % e *non-browser* 18,7 %. Ou
+seja: o tráfego da app é **irrelevante** — 2,4 MB/hora dá ~1,7 GB/mês, muito abaixo de qualquer
+limite. **O que gastou os créditos foram os builds**: ~45 PRs, cada um com um *deploy preview* e
+um build de produção que ninguém usava (a lista de deploys mostra os três últimos `Skipped`).
+
+**O que NÃO se fez** (e porquê): abrandar o radar. `POLL_MS = 45 s` e a regra
+`FIX_AGE_MAX_S = 60 s`: um fixo de 45 s já está a 15 s do limite — passar o radar para 90 s
+invalidaria as calibrações (fixo velho) e podia perder passagens que aparecem sem aviso. Seria
+trocar funcionalidade por uma poupança de ~2 MB/dia. Fora de questão.
+
+**O que se fez** (poupança sem perder nada):
+
+1. **`src/lib/netCache.ts`** — cache *stale-while-revalidate* das respostas da API:
+   * `/api/getSettings` → cópia válida **5 min**; guardar definições actualiza a cópia;
+   * `/api/getIssTle` → cópia válida **6 h** (antes: um pedido por cada abertura da app);
+   * cópia velha aparece **já** no ecrã e é renovada atrás; se a rede falhar, fica a cópia
+     (nunca se fica sem nada); o `catch` de 5 dias do TLE continua a existir.
+2. **Rotas** — a estatística (agregação no Postgres) deixou de ser pedida **com o separador
+   escondido**; ao voltar, actualiza logo.
+3. **`netlify.toml`** — cabeçalhos de cache: `/assets/*` `immutable` 1 ano (o nome leva o hash),
+   `/visor/*` e ícones 30 dias, `index.html` `no-cache` (senão o telemóvel ficava preso numa
+   versão antiga depois de um deploy).
+
+**O que só tu podes fazer** (e é o que realmente conta): desligar os *deploy previews* e os
+*branch deploys* — ver §20. Sem isso, cada PR continua a gastar um build.
+
+**Interface nova da Netlify (2026)**: a configuração do site passou a **Project configuration**
+(barra lateral esquerda, na página do projecto), não "Site configuration". Caminho:
+**Project configuration → Build & deploy → Branches and deploy contexts** → *Deploy previews*:
+**Don't deploy pull requests**; *Branch deploys*: **None**. O consumo está em **Cloud compute**
+(barra lateral) e o ciclo de facturação no seletor de equipa → **Billing**.
+
+**Testes**: `verify/savingsCheck.ts` (S1–S8).
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|
@@ -452,6 +492,7 @@ e as estatísticas deixavam de responder.
 | `verify/sizeCheck.ts` (W1–W5, tamanho aparente) | ✅ (2026-12-29) |
 | `verify/obsCheck.ts` (O1–O6, observações ligadas às previsões) | ✅ (2026-12-29) |
 | `verify/versionCheck.ts` (V1–V3, versão 2.0 e carimbo do build) | ✅ (2026-12-29) |
+| `verify/savingsCheck.ts` (S1–S8, cache de respostas/stale-while-revalidate) | ✅ (2026-12-29) |
 | Restantes harnesses (`ephem`, `phase`, `libParity`, `skyPath`, `radarDisc`, `descent`, `timing`, `transit`) | ✅ (2026-12-29) |
 
 Branch **`arena/7158b987-transitos`** pushed (`3025d58` trabalho completo + `2584ca4` recheck);

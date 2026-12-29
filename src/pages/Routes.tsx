@@ -36,10 +36,17 @@ export default function Routes() {
   // ficarem presas aos dados do primeiro carregamento.
   useEffect(() => {
     let alive = true;
-    const load = () => getSightingStats({ minFrom: 0, minTo: 1439, weekday: null }).then((d) => alive && setData(d)).catch(() => alive && setData(null)).finally(() => { if (alive) { setLoading(false); setLastLoad(Date.now()); } });
+    // Não se pede uma agregação do Postgres com o separador escondido (telemóvel no bolso): era
+    // invocação de função paga a cada minuto sem ninguém a olhar. Ao voltar, atualiza-se logo.
+    const load = () => {
+      if (document.hidden) return;
+      getSightingStats({ minFrom: 0, minTo: 1439, weekday: null }).then((d) => alive && setData(d)).catch(() => alive && setData(null)).finally(() => { if (alive) { setLoading(false); setLastLoad(Date.now()); } });
+    };
     load();
     const id = setInterval(load, 60_000);
-    return () => { alive = false; clearInterval(id); };
+    const onVisibility = () => { if (!document.hidden) load(); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => { alive = false; clearInterval(id); document.removeEventListener('visibilitychange', onVisibility); };
   }, []);
 
   const [source, setSource] = useState<'servidor' | 'local' | 'ambos'>('ambos');
