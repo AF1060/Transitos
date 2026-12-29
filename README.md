@@ -114,10 +114,10 @@ A causa era o filtro `isInteresting`: bastava existir um **local alternativo** a
 condução (`maxTravelKm`) para a previsão entrar — e a informação de "onde valia a pena
 conduzir" era lida como "vai passar aqui".
 
-- **`NEAR_SEP_DEG = 15`** (`src/lib/aircraft.ts`): uma previsão só interessa se passar a menos
-  de 15° do centro do disco **daqui**. A 15° a elevação do avião já tem de ser quase a do
-  corpo — é a condição física do trânsito (mesma direção no céu), com folga para o erro do
-  modelo (~3° aos 60 s).
+- **`NEAR_SEP_DEG`** (`src/lib/aircraft.ts`): uma previsão só interessa se passar a menos
+  desse ângulo do centro do disco **daqui**. A 15° (valor de 2026-12-11) a elevação do avião já
+  tem de ser quase a do corpo — é a condição física do trânsito (mesma direção no céu), com
+  folga para o erro do modelo (~3° aos 60 s). **Passou a 8° em 2026-12-29** (secção 16).
 - O registo de previsões, o alarme e o radar passam a usar `isNearDisc`; os locais
   alternativos continuam a existir, mas **escondidos** atrás de uma caixa na página Aviões
   ("Incluir aviões que só passam noutro local").
@@ -126,7 +126,8 @@ conduzir" era lida como "vai passar aqui".
   esquerda, culmina no topo, põe-se à direita) lê-se da esquerda para a direita. A projeção é
   uma rotação, não um espelho: o azimute continua a crescer no sentido horário.
 - Os pontos do radar passam a ser uma **silhueta de avião com o nariz no rumo** (a cauda já
-  não é um traço); esbatida quando não interessa, maior quando interessa.
+  não é um traço); esbatida quando não interessa, maior quando interessa. (Desde 2026-12-29 a
+  silhueta é só para quem passa na banda; o resto são pontos — secção 16.)
 - Testes: **`verify/radarDiscCheck.ts`** (R1–R6: pontos cardeais, sentido de rotação, nariz do
   avião, escala uniforme, silhueta, limite dos 15°) e `verify/predLogCheck.ts` P6 actualizado
   com o caso concreto "114° do disco a levantar do aeroporto → não interessa".
@@ -286,6 +287,26 @@ enviou **seis fotografias suas**, uma por fase, e são elas que passam a ser mos
 - Testes: **`verify/moonImageCheck.ts`** (F1–F4: mapa das fases, nome ↔ imagem num ano, ficheiros
   512 × 512 e leves, espelho depois da rotação, e a gibosa minguante com foto própria).
 
+### 16. Banda de 8° e radar híbrido (2026-12-29)
+
+Duas decisões do utilizador, depois de ver a app com ~100 aviões no ecrã:
+
+**a) `NEAR_SEP_DEG = 15 → 8°`.**
+A 15° a lista "vão passar frente ao disco" enchia-se de passagens que ninguém vai ver: com
+600 mm o campo é 1,65°, e mesmo à vista desarmada um avião a 15° do Sol está a ~28 diâmetros
+solares de distância. A 8° continua a haver folga para o erro do modelo (~3° aos 60 s) e para a
+margem do disco, e **todas as passagens que o utilizador já registou continuam a entrar** (a
+maior de 28/12 esteve a 5,14°). Consequência assumida: o registo de previsões deixa de gravar as
+passagens entre 8° e 15° — menos matéria para calibrar, mas também menos perguntas sem
+resposta. Testes: `verify/radarDiscCheck.ts` **R6** e `verify/predLogCheck.ts` **P6**.
+
+**b) Radar híbrido: silhueta só para quem interessa, pontos para o resto.**
+Com uma silhueta por avião, o ecrã de 80 km enchia-se de formas e o disco deixava de mandar. A
+regra passou a ser explícita e testável — `radarSymbol(passesNearDisc)` em `src/lib/radar.ts`:
+**silhueta 1,35× com indicativo** para quem entra no disco ou passa a menos de 8°; **ponto com
+um traço curto do rumo** para todo o resto (o rumo continua a ler-se, sem competir com o que
+interessa). A legenda foi ajustada. Testes: **R7** (novo) em `verify/radarDiscCheck.ts`.
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|
@@ -302,6 +323,7 @@ enviou **seis fotografias suas**, uma por fase, e são elas que passam a ser mos
 | `verify/moonNameCheck.ts` (M1–M4, nome da fase vs iluminação, ano inteiro) | ✅ (2026-12-29) |
 | `verify/numberCheck.ts` (U1–U5, numeração das passagens) | ✅ (2026-12-29) |
 | `verify/moonImageCheck.ts` (F1–F4, fotos da fase) | ✅ (2026-12-29) |
+| `verify/radarDiscCheck.ts` R6–R7 (banda de 8°, símbolo do radar) | ✅ (2026-12-29) |
 | Restantes harnesses (`ephem`, `phase`, `libParity`, `skyPath`, `radarDisc`, `descent`, `timing`, `transit`) | ✅ (2026-12-29) |
 
 Branch **`arena/7158b987-transitos`** pushed (`3025d58` trabalho completo + `2584ca4` recheck);

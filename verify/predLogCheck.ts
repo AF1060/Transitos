@@ -12,9 +12,9 @@
  *   P9  "não cruzou" + por onde passou RELATIVO À PREVISÃO (no sítio previsto / mais
  *       acima / mais abaixo / mais à esquerda / mais à direita) e o desvio com sinal que
  *       o permite medir — incluindo a leitura de exports antigos com "não vi";
- *   P6  `isInteresting` filtra o que não chega perto do disco — inclui o caso "a 114° do
- *       disco, a levantar do aeroporto", que antes entrava só por haver um local
- *       alternativo ao alcance de condução;
+ *   P6  `isInteresting` filtra o que não chega perto do disco (limite de 8° desde 2026-12-29,
+ *       era 15°) — inclui o caso "a 114° do disco, a levantar do aeroporto", que antes entrava
+ *       só por haver um local alternativo ao alcance de condução;
  *   C1/C2/C3  calibração: gravação, dedupe do mesmo fixo, expiração, tecto de linhas;
  *   C4  **integração**: o JSON exportado é lido pelo `verify/calibBacktest.ts`
  *       como "base de dados (segundos)" e produz pares a ~10 s (o regime 10–60 s
@@ -158,8 +158,9 @@ ok(threw, 'P5 ficheiro inválido é rejeitado');
 ok(isInteresting(pred()), 'P6 entra no disco → interessa');
 ok(isInteresting(pred({ entry: null, minSep: 0.3, radiusDeg: 0.281 })), 'P6 rasante dentro do disco+orla → interessa');
 ok(isInteresting(pred({ entry: null, minSep: 5, radiusDeg: 0.281 })), 'P6 a 5° do centro → interessa (rasante à vista)');
-ok(isInteresting(pred({ entry: null, minSep: 14.9, radiusDeg: 0.281 })), 'P6 a 14,9° do centro → interessa (limite)');
-ok(!isInteresting(pred({ entry: null, minSep: 15.1, radiusDeg: 0.281 })), 'P6 a 15,1° do centro → não interessa');
+ok(isInteresting(pred({ entry: null, minSep: 7.9, radiusDeg: 0.281 })), 'P6 a 7,9° do centro → interessa (limite de 8°, era 15°)');
+ok(!isInteresting(pred({ entry: null, minSep: 8.1, radiusDeg: 0.281 })), 'P6 a 8,1° do centro → não interessa');
+ok(!isInteresting(pred({ entry: null, minSep: 12, radiusDeg: 0.281 })), 'P6 a 12° do centro → deixou de interessar (entrava com o limite antigo de 15°)');
 ok(!isInteresting(pred({
   entry: null, minSep: 114, radiusDeg: 0.281, plane: plane({ altM: 300, velocity: 80 }),
   alternatives: [{ t: T0, lat: 39, lon: -9, distKm: 12, brg: 40, band: null }],
