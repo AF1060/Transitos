@@ -7,10 +7,10 @@
  * máscara a notar-se. O utilizador enviou seis fotografias suas, uma por fase, e são elas que
  * passam a ser mostradas — o terminador passa a ser real.
  *
- * As seis cobrem: cheia, gibosa crescente, quarto crescente, quarto minguante, minguante e
- * crescente. Falta a **gibosa minguante** — essa é a gibosa crescente espelhada (`mirror`),
- * que dá a mesma forma com a luz do lado certo. (Pedida ao utilizador; quando chegar, é só
- * acrescentar a entrada em `PHASES` e o espelho deixa de ser usado.)
+ * São **sete** fotos, uma por fase (as seis primeiras vieram em 2026-12-29 e a gibosa
+ * minguante no mesmo dia, depois de pedida) — por isso nenhuma fase precisa de ser espelhada.
+ * O mecanismo do espelho (`mirror`) fica disponível para o caso de faltar uma foto: é a mesma
+ * forma com a luz do lado certo, como se fez com a gibosa minguante enquanto ela não chegou.
  *
  * TODAS as imagens estão recortadas quadradas, centradas no disco e à mesma escala
  * (202 px de diâmetro → 512 × 512), por isso a lua não muda de tamanho quando a fase muda.
@@ -18,7 +18,7 @@
 export interface MoonPhaseImage {
   /** Ficheiro em `public/visor/fases/`; `null` = lua nova (não se vê nada). */
   src: string | null;
-  /** Espelhar na horizontal (a foto é do lado oposto). */
+  /** Espelhar na horizontal (só se faltar a foto do lado — hoje nenhuma fase precisa). */
   mirror: boolean;
   /** Nome da entrada — serve aos testes e a futuras legendas. */
   id: string;
@@ -41,6 +41,7 @@ export const PHASES: { id: string; file: string; waxing: boolean; label: string 
   { id: 'quarto-crescente', file: 'quarto-crescente.webp', waxing: true, label: 'Quarto Crescente' },
   { id: 'gibosa', file: 'gibosa.webp', waxing: true, label: 'Crescente Gibosa' },
   { id: 'cheia', file: 'cheia.webp', waxing: true, label: 'Lua Cheia' },
+  { id: 'gibosa-minguante', file: 'gibosa-minguante.webp', waxing: false, label: 'Minguante Gibosa' },
   { id: 'quarto-minguante', file: 'quarto-minguante.webp', waxing: false, label: 'Quarto Minguante' },
   { id: 'minguante', file: 'minguante.webp', waxing: false, label: 'Minguante' },
 ];
@@ -64,10 +65,10 @@ export function moonPhaseImage(angleDeg: number, illum: number): MoonPhaseImage 
       ? { src: `${DIR}/quarto-crescente.webp`, mirror: false, id: 'quarto-crescente' }
       : { src: `${DIR}/quarto-minguante.webp`, mirror: false, id: 'quarto-minguante' };
   }
-  // Gibosa: só existe a foto do lado crescente — a minguante é a mesma espelhada.
+  // Gibosa: cada lado tem a sua foto (a minguante chegou a 2026-12-29).
   return waxing
     ? { src: `${DIR}/gibosa.webp`, mirror: false, id: 'gibosa' }
-    : { src: `${DIR}/gibosa.webp`, mirror: true, id: 'gibosa-minguante' };
+    : { src: `${DIR}/gibosa-minguante.webp`, mirror: false, id: 'gibosa-minguante' };
 }
 
 /** `transform` do SVG para a foto: primeiro o espelho (se for preciso), depois a rotação. */

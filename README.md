@@ -269,20 +269,22 @@ enviou **seis fotografias suas**, uma por fase, e são elas que passam a ser mos
 | < 34 % crescente / minguante | `fases/crescente.webp` · `fases/minguante.webp` | |
 | 34–66 % crescente / minguante | `fases/quarto-crescente.webp` · `fases/quarto-minguante.webp` | |
 | 66–98 % crescente | `fases/gibosa.webp` | |
-| 66–98 % minguante | `fases/gibosa.webp` **espelhada** | falta a foto; pedida ao utilizador |
+| 66–98 % minguante | `fases/gibosa-minguante.webp` | chegou a 2026-12-29 (a sétima foto) |
 
 - **Recorte igual para todas**: disco de 202 px centrado, margem de céu de 1,445 × o diâmetro
   (`PHASE_PAD`) e 512 × 512 px. A margem não é decorativa: a foto roda para o limbo iluminado
   apontar ao Sol (ângulo de posição Sol–Lua), e sem margem o canto do quadrado rodava por cima do
   disco e "mordia" o limbo.
-- **O espelho é aplicado ANTES da rotação** (`rotate(θ) scale(-1,1)`: no SVG o último é o
-  primeiro a aplicar) — senão a luz ia para o lado errado.
+- **Sete fotos, uma por fase**: até a gibosa minguante chegar (mesmo dia), essa fase usava a
+  crescente espelhada. O mecanismo do espelho continua em `phaseTransform` (`rotate(θ)
+  scale(-1,1)` — no SVG o último é o primeiro a aplicar, senão a luz ia para o lado errado) mas
+  **nenhuma fase o usa agora**; fica para o caso de faltar uma foto.
 - **Nome e desenho não podem divergir**: `moonPhaseImage()` usa os mesmos limites de iluminação
   que `moonPhaseName()` (secção 14b). Havia um teste a confirmá-lo para um ano inteiro.
-- **Peso**: as seis juntas dão **52 KB** em WebP (contra 253 KB do `lua.png`, que fica no
+- **Peso**: as sete juntas dão **50 KB** em WebP (contra 253 KB do `lua.png`, que fica no
   repositório mas já não é usado). O visor só descarrega a fase do momento.
 - Testes: **`verify/moonImageCheck.ts`** (F1–F4: mapa das fases, nome ↔ imagem num ano, ficheiros
-  512 × 512 e leves, espelho depois da rotação).
+  512 × 512 e leves, espelho depois da rotação, e a gibosa minguante com foto própria).
 
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
