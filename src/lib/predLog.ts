@@ -41,12 +41,22 @@ export const OUTCOMES: { id: Outcome; label: string }[] = [
  * está sistematicamente alto ou baixo (refracção, altitude, `vrate`) e não apenas "errou
  * 3,5°". Referencial de quem olha para o disco a olho nu.
  */
-export type Miss = 'acima' | 'abaixo' | 'esquerda' | 'direita';
+export type Miss = 'certo' | 'acima' | 'abaixo' | 'esquerda' | 'direita';
+/**
+ * "Passou onde?" — sempre RELATIVO À PREVISÃO, não ao disco. A pergunta antiga ("Acima / Abaixo
+ * / Esquerda / Direita") não dizia de quê e o utilizador não sabia responder: acima do disco?
+ * acima do centro? E não havia forma de dizer "a previsão estava certa".
+ *
+ * Assim: "No sítio previsto" é a resposta que confirma o modelo; as outras quatro são o resíduo
+ * (o modelo disse 3,5° à direita, passou mais à esquerda → o erro real era menor). O `dRight`/
+ * `dUp` gravados continuam a ser a medida; este campo é a leitura humana dela.
+ */
 export const MISSES: { id: Miss; label: string }[] = [
-  { id: 'acima', label: 'Acima' },
-  { id: 'abaixo', label: 'Abaixo' },
-  { id: 'esquerda', label: 'Esquerda' },
-  { id: 'direita', label: 'Direita' },
+  { id: 'certo', label: 'No sítio previsto' },
+  { id: 'acima', label: 'Mais acima' },
+  { id: 'abaixo', label: 'Mais abaixo' },
+  { id: 'esquerda', label: 'Mais à esquerda' },
+  { id: 'direita', label: 'Mais à direita' },
 ];
 
 /** O fixo que originou a previsão — sem isto o registo não serve para recalibrar. */
@@ -303,7 +313,7 @@ export function createPredLog(kv: KV = browserKV()) {
     return persist(list);
   };
 
-  /** Precisa por onde passou (opcional): acima/abaixo/esquerda/direita do disco. */
+  /** Precisa por onde passou (opcional), relativo à previsão. */
   const setMiss = (id: string, miss: Miss | null): PredLogEntry[] =>
     persist(load().map((e) => (e.id === id ? { ...e, miss } : e)));
 

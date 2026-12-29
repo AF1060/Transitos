@@ -103,9 +103,9 @@ export default function CalibPanel() {
   const dirText = (e: PredLogEntry): string | null => {
     if (e.dRight === null || e.dUp === null) return null;
     if (Math.abs(e.dUp) >= Math.abs(e.dRight)) {
-      return `${e.dUp >= 0 ? 'acima' : 'abaixo'} ${fmtNum(Math.abs(e.dUp), 1)}°`;
+      return `${fmtNum(Math.abs(e.dUp), 1)}° ${e.dUp >= 0 ? 'acima' : 'abaixo'} do centro`;
     }
-    return `${e.dRight >= 0 ? 'à direita' : 'à esquerda'} ${fmtNum(Math.abs(e.dRight), 1)}°`;
+    return `${fmtNum(Math.abs(e.dRight), 1)}° ${e.dRight >= 0 ? 'à direita' : 'à esquerda'} do centro`;
   };
 
   const badge = pending.length
@@ -167,12 +167,18 @@ export default function CalibPanel() {
                 {missFor === e.id ? (
                   <div className="mt-2 rounded-md border border-border/70 bg-muted/40 p-2">
                     <div className="text-[11px] leading-snug text-muted-foreground">
-                      Por onde passou? O sinal é o que diz se o modelo está alto ou baixo — sem ele só se
-                      sabe que errou.
+                      {dirText(e) ? <>A previsão diz que passa <strong className="font-medium">{dirText(e)}</strong>. </> : null}
+                      Comparado com isso, o avião passou onde? <strong className="font-medium">No sítio previsto</strong> confirma
+                      o modelo; uma das outras quatro quer dizer que o erro real era menor do que o previsto.
                     </div>
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
                       {MISSES.map((m) => (
-                        <Button key={m.id} size="sm" variant="outline" onClick={() => answer(e, 'nao-cruzou', m.id)}>
+                        <Button
+                          key={m.id}
+                          size="sm"
+                          variant={m.id === 'certo' ? 'default' : 'outline'}
+                          onClick={() => answer(e, 'nao-cruzou', m.id)}
+                        >
                           {m.label}
                         </Button>
                       ))}
@@ -230,7 +236,7 @@ export default function CalibPanel() {
                         e.outcome === 'vi' ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground',
                       )}>
                         {OUTCOMES.find((o) => o.id === e.outcome)?.label}
-                        {e.miss ? ` · ${e.miss}` : ''}
+                        {e.miss ? ` · ${MISSES.find((m) => m.id === e.miss)?.label ?? e.miss}` : ''}
                       </span>
                       <button type="button" className="text-[11px] text-muted-foreground underline" onClick={() => predLog.remove(e.id)}>apagar</button>
                     </span>

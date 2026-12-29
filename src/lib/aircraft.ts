@@ -57,6 +57,40 @@ export const aircraftAlarmKey = (icao24: string, target: Target) => `air-${icao2
 /** Cruza o disco daqui, ou passa a menos de `NEAR_SEP_DEG` do centro. */
 export const isNearDisc = (p: PlanePrediction) => p.entry !== null || p.minSep <= NEAR_SEP_DEG;
 
+/**
+ * Numeração das passagens "que vão dar alguma coisa" (1, 2, 3 …), pela ordem em que acontecem.
+ *
+ * Serve para ligar o desenho à lista: o mesmo número aparece no traçado dentro do visor e na
+ * linha da lista de passagens previstas, por isso o número é a única coisa que é preciso
+ * decorar para saber qual avião é qual no céu. A paleta por linha é da UI; aqui só se decide
+ * QUEM leva número e QUAL.
+ *
+ * Entram: as que passam dentro da banda em torno do disco (`bandDeg`, raio + margem) e que
+ * ainda não acabaram. Ficam de fora: as riscas de fundo ao longe (senão o céu enchia-se de
+ * números) e o que já passou há mais de ~5 s.
+ */
+export const MAX_NUMBERED = 3;
+export function numberedPasses(
+  predictions: PlanePrediction[],
+  now: number,
+  bandDeg: number,
+  max = MAX_NUMBERED,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  predictions
+    .filter((p) => p.minSep <= bandDeg)
+    .filter((p) => (p.entry !== null
+      ? p.entry + p.inDiscS * 1000 > now - 5_000
+      : p.closest > now - 20_000))
+    .sort((a, b) => (a.entry ?? a.closest) - (b.entry ?? b.closest))
+    .slice(0, max)
+    .forEach((p, i) => out.set(p.plane.icao24, i + 1));
+  return out;
+}
+
+/** Cor da linha de cada número (1→2→3). Vem dos tokens do tema, por isso muda com claro/escuro. */
+export const TRACK_COLORS = ['hsl(var(--chart-2))', 'hsl(var(--chart-4))', 'hsl(var(--chart-1))'];
+
 // Janela e critérios do modelo de curva (portado de Deliaz/plane-transit, engine.js):
 // um avião em curva constante voa um arco durante holdS s e segue reto a partir do
 // rumo que tiver nessa altura — nada diz quanto dura a curva, daí a marcação ↻.

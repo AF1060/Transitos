@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { useAircraft } from '../context/AircraftContext';
-import { planeOffset, PlanePrediction } from '../lib/aircraft';
+import { numberedPasses, planeOffset, PlanePrediction, TRACK_COLORS } from '../lib/aircraft';
 import { bodyTopo, moonInfo } from '../lib/astro';
 import { fmtNum } from '../lib/format';
 import { DEG, skyOffset } from '../lib/geo';
@@ -73,6 +73,14 @@ export default function Visor({ predictions, now }: { predictions: PlanePredicti
     return out;
   }, [planes, byId, now, fovDeg, home, target, settings.marginDegrees, body.radiusDeg]);
 
+  // Quem leva número (1, 2, 3 …): as passagens que ainda vão acontecer dentro da banda do
+  // disco, pela ordem em que acontecem. O MESMO número aparece na lista de passagens — é isso
+  // que liga o desenho à lista sem ter de decorar indicativos.
+  const numbers = useMemo(
+    () => numberedPasses(predictions, now, body.radiusDeg + settings.marginDegrees),
+    [predictions, now, body.radiusDeg, settings.marginDegrees],
+  );
+
   const path = (pts: { x: number; y: number }[]) =>
     pts.map((q, i) => `${i ? 'L' : ''}${(q.x * k).toFixed(1)} ${(-q.y * k).toFixed(1)}`).join(' ');
 
@@ -142,9 +150,17 @@ export default function Visor({ predictions, now }: { predictions: PlanePredicti
           const pred = d.pred;
           const isCross = !!pred && pred.entry !== null;
           const isNear = !isCross && !!pred && pred.minSep <= body.radiusDeg + settings.marginDegrees;
-          const color = isCross ? 'hsl(var(--primary))'
+          const num = numbers.get(d.p.icao24) ?? null;
+          // Cada linha numerada tem a SUA cor (1, 2, 3). As restantes ficam como fundo: discretas
+          // e sem número, para o olho não ter de escolher entre dez coisas ao mesmo tempo.
+          const color = num ? TRACK_COLORS[(num - 1) % TRACK_COLORS.length]
+            : isCross ? 'hsl(var(--primary))'
             : isNear ? 'hsl(var(--chart-4))'
             : 'hsl(var(--muted-foreground))';
+          // Ponto da amostra mais próxima de um instante (para pôr marcas na orla).
+          const nearest = (t: number) => d.pts.reduce(
+            (best, q) => (Math.abs(q.t - t) < Math.abs(best.t - t) ? q : best), d.pts[0],
+          );
           // Ponto EXATO do agora (não a amostra de grade — dava saltos de 1 s/10 s no
           // ícone) e junção dos traços: sem o ponto do agora ficava um vão entre past/fut.
           const nowPt = { x: d.nowX, y: d.nowY, t: now };
@@ -172,9 +188,39 @@ export default function Visor({ predictions, now }: { predictions: PlanePredicti
               </g>
               {(isCross || isNear) && (
                 <text x={gx + 4.5} y={gy - 3} fontSize={4} fill={color}>
-                  {d.p.callsign || d.p.icao24}{countdown}
+                  {num ? `${String(num).padStart(2, '0')} · ` : ''}{d.p.callsign || d.p.icao24}{countdown}
                 </text>
               )}
+              {/* Entra/sai do disco: dois círculos vazados na orla, na cor da linha. É a diferença
+                  entre "cruza o disco" (marcas + linha cheia) e "passa ao lado" (sem marcas +
+                  tracejado), sem precisar de legenda. */}
+              {isCross && pred?.entry !== null && pred && (() => {
+                const e1 = nearest(pred.entry as number);
+                const e2 = nearest((pred.entry as number) + pred.inDiscS * 1000);
+                return [e1, e2].map((q, i) => (
+                  <circle key={i} cx={(q.x * k).toFixed(1)} cy={(-q.y * k).toFixed(1)} r={1.4}
+                    fill="none" stroke={color} strokeWidth={0.7} />
+                ));
+              })()}
+              {/* Número, no ponto exacto em que o traçado atravessa a orla (ou no ponto mais
+                  próximo do centro, se só passa perto): fica ao lado daquilo que identifica. */}
+              {num && (() => {
+                const at = nearest((pred?.entry ?? pred?.closest ?? now) as number);
+                const nx = at.x * k;
+                const ny = -at.y * k;
+                const L = Math.hypot(nx, ny) || 1;
+                const bx = nx + (nx / L) * 4.5;
+                const by = ny + (ny / L) * 4.5;
+                return (
+                  <g transform={`translate(${bx.toFixed(1)} ${by.toFixed(1)})`}>
+                    <circle r={3.1} fill={color} fillOpacity={0.95} />
+                    <text textAnchor="middle" dominantBaseline="central" fontSize={3.4}
+                      fontWeight={700} fill="hsl(var(--background))">
+                      {String(num).padStart(2, '0')}
+                    </text>
+                  </g>
+                );
+              })()}
             </g>
           );
         })}

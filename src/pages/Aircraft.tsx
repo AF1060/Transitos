@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../components/
 import { cn } from '../lib/utils';
 import { useApp } from '../context/AppContext';
 import { useAircraft, RADAR_KM, STALE_MS } from '../context/AircraftContext';
-import { isNearDisc, planeAt, planePolar, planeTrack, PlanePrediction, NEAR_SEP_DEG } from '../lib/aircraft';
+import { isNearDisc, numberedPasses, planeAt, planePolar, planeTrack, PlanePrediction, NEAR_SEP_DEG, TRACK_COLORS } from '../lib/aircraft';
 import { PLANE_PATH, RADAR_CARDINALS, radarScreenHeadingDeg, radarXY } from '../lib/radar';
 import { compass } from '../lib/geo';
 import { Navigation } from 'lucide-react';
@@ -44,6 +44,11 @@ export default function Aircraft() {
   const shown = useMemo(
     () => (showFar ? predictions : predictions.filter(isNearDisc)),
     [predictions, showFar],
+  );
+  // Os mesmos números do visor (1, 2, 3 …) nesta lista — é o que liga o desenho à lista.
+  const numbers = useMemo(
+    () => numberedPasses(predictions, now, (predictions[0]?.radiusDeg ?? 0.3) + settings.marginDegrees),
+    [predictions, now, settings.marginDegrees],
   );
   return (
     <div className="space-y-5">
@@ -114,7 +119,20 @@ export default function Aircraft() {
           {shown.length === 0 && <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">Nenhum avião previsto para passar frente {discName} nos próximos 10 min (a menos de {NEAR_SEP_DEG}° do centro).</div>}
           {shown.map((p) => (
             <button key={p.plane.icao24} onClick={() => setOpen(p)} className="w-full rounded-lg border border-border bg-card p-3 text-left transition-colors hover:border-primary/60">
-              <div className="flex justify-between"><span className="font-semibold">{p.plane.callsign}</span><span className="text-sm tabular-nums">{fmtIn((p.entry ?? p.closest) - now)}</span></div>
+              <div className="flex justify-between">
+                <span className="flex items-center gap-1.5 font-semibold">
+                  {numbers.get(p.plane.icao24) && (
+                    <span
+                      className="rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-background"
+                      style={{ backgroundColor: TRACK_COLORS[(numbers.get(p.plane.icao24)! - 1) % TRACK_COLORS.length] }}
+                    >
+                      {String(numbers.get(p.plane.icao24)).padStart(2, '0')}
+                    </span>
+                  )}
+                  {p.plane.callsign}
+                </span>
+                <span className="text-sm tabular-nums">{fmtIn((p.entry ?? p.closest) - now)}</span>
+              </div>
               <div className="text-xs text-muted-foreground">{fmtNum(p.plane.altM, 0)} m · {fmtNum(p.rangeKm, 0)} km · ± {fmtNum(p.errDeg, 2)}° / ± {fmtNum(p.errS, 0)} s · dados {p.trust}{p.plane.maneuvering ? ' ⚠ manobra' : ''}</div>
               <div className={cn('mt-1 text-xs', p.confidence === 'baixa' ? 'text-muted-foreground' : 'text-primary')}>
                 {p.entry ? `No seu local: passa a ${fmtNum(p.minSep, 2)}° do centro · ${fmtNum(p.inDiscS, 1)} s no disco · confiança ${p.confidence}` : `No seu local, fica a ${fmtNum(p.minSep, 1)}° do centro — não passa aqui; só num dos locais abaixo.`}

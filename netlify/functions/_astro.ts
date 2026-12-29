@@ -21,6 +21,7 @@ export const bodyTopo = impl.bodyTopo;
 export const fieldOfView = impl.fieldOfView;
 export const liftEnu = impl.liftEnu;
 export const moonInfo = impl.moonInfo;
+export const moonPhaseName = impl.moonPhaseName;
 export const planeLiftDeg = impl.planeLiftDeg;
 export const refrShare = impl.refrShare;
 export const riseSet = impl.riseSet;

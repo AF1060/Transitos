@@ -9,8 +9,9 @@
  *   P5  CSV/JSON: ida-e-volta (parsePredLog) sem perder o fixo;
  *   P7  a chave do alarme é estável durante uma passagem (um aviso, não um por minuto);
  *   P8  só se regista o que está perto do disco E com a passagem a menos de 3 min;
- *   P9  "não cruzou" + por onde passou (acima/abaixo/esquerda/direita) e o desvio com sinal
- *       que o permite medir — incluindo a leitura de exports antigos com "não vi";
+ *   P9  "não cruzou" + por onde passou RELATIVO À PREVISÃO (no sítio previsto / mais
+ *       acima / mais abaixo / mais à esquerda / mais à direita) e o desvio com sinal que
+ *       o permite medir — incluindo a leitura de exports antigos com "não vi";
  *   P6  `isInteresting` filtra o que não chega perto do disco — inclui o caso "a 114° do
  *       disco, a levantar do aeroporto", que antes entrava só por haver um local
  *       alternativo ao alcance de condução;
@@ -26,7 +27,7 @@ import { execFileSync } from 'node:child_process';
 import { aircraftAlarmKey, isNearDisc, type Plane, type PlanePrediction } from '../src/lib/aircraft';
 import {
   createPredLog, entryFrom, isInteresting, memoryKV, OUTCOMES, predLogCsv, predLogJson, parsePredLog,
-  RECORD_LEAD_S, shouldRecord,
+  MISSES, RECORD_LEAD_S, shouldRecord,
   MAX_ENTRIES, PREDLOG_EVENT,
 } from '../src/lib/predLog';
 import { createCalib, calibCsv, calibJson, memoryKV as calibKV, MAX_ROWS } from '../src/lib/calib';
@@ -186,6 +187,15 @@ ok(log9.load()[0].outcome === 'nao-cruzou' && log9.load()[0].miss === 'direita',
 const csv9 = predLogCsv(log9.load()).trim().split('\n');
 ok(csv9[0].includes('passou') && csv9[0].includes('desvio_alt_deg'), 'P9 CSV tem a direção e o desvio com sinal');
 ok(csv9[1].includes(';nao-cruzou;direita;'), 'P9 CSV escreve resultado e direção');
+// "No sítio previsto" — a resposta que confirma o modelo e que faltava: com as quatro antigas
+// o utilizador não tinha como dizer "estava certo", e o painel só servia para reportar erros.
+ok(MISSES.map((m) => m.id).join(',') === 'certo,acima,abaixo,esquerda,direita', 'P9 cinco respostas, com "no sítio previsto" à frente');
+ok(MISSES.every((m) => m.label.trim().length > 3), 'P9 todas as respostas têm rótulo legível');
+ok(MISSES[0].label === 'No sítio previsto' && MISSES[1].label === 'Mais acima', 'P9 rótulos dizem "mais" (relativo à previsão, não ao disco)');
+log9.setMiss(lido.id, 'certo');
+ok(log9.load()[0].miss === 'certo', 'P9 "no sítio previsto" também é gravado e exportado');
+ok(predLogCsv(log9.load()).split('\n')[1].includes(';nao-cruzou;certo;'), 'P9 CSV aceita a resposta "certo"');
+log9.setMiss(lido.id, 'direita');
 // Compatibilidade: o export antigo traz `nao-vi`, que passa a `nao-cruzou` ao ler.
 const velho = JSON.parse(predLogJson(log9.load()));
 velho.entries[0].outcome = 'nao-vi';
