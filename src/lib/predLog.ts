@@ -17,7 +17,9 @@
  * um armazenamento em memória e não precisam de browser.
  */
 
-import { isNearDisc, type Plane, type PlanePrediction } from './aircraft';
+import { FIX_AGE_MAX_S, isNearDisc, type Plane, type PlanePrediction } from './aircraft';
+import { easyToSee } from './planeSize';
+import type { Observation } from './observations';
 
 /**
  * Três respostas — e "não cruzou" não é o mesmo que "não olhei".
@@ -207,6 +209,45 @@ export function entryFrom(
   };
 }
 
+/**
+ * O que uma observação vale como resposta no painel de calibração.
+ *
+ * "Vi" → cruzou/visto; não vi → não cruzou (a honestidade é a mesma do painel: "não olhei" é
+ * outra coisa e só o utilizador a pode dar, no painel).
+ */
+export function observationOutcome(o: { seen: boolean }): { outcome: Outcome; miss: Miss | null } {
+  return o.seen ? { outcome: 'vi', miss: null } : { outcome: 'nao-cruzou', miss: null };
+}
+
+/**
+ * Esta linha serve para calibrar o modelo?
+ *
+ * Duas razões para não servir:
+ *  1. **fixo velho** (mais de `FIX_AGE_MAX_S`): a previsão foi feita com dados que já não
+ *     descrevem o avião — o erro medido seria do fixo, não do modelo;
+ *  2. **passagem abaixo de 10 % do disco E não vista**: é «difícil de ver», e um "não vi" num
+ *     risco de 4 % não é erro do modelo (decisão de 2026-12-29).
+ *
+ * **Um "vi" conta sempre**, mesmo a 6 %: as três passagens lunares de 29/12 estavam a 6,5–6,9 %
+ * e o utilizador viu-as todas com teleobjectiva — o tamanho só serve para interpretar as
+ * respostas negativas.
+ */
+export function usableForCalibration(e: PredLogEntry): boolean {
+  if (e.fixAgeS > FIX_AGE_MAX_S) return false;
+  if (e.outcome === 'vi') return true;
+  if (e.sizePct !== null && !easyToSee(e.sizePct)) return false;
+  return true;
+}
+
+/** Porque é que a linha não conta (para a UI). `null` = conta. */
+export function notUsableReason(e: PredLogEntry): string | null {
+  if (e.fixAgeS > FIX_AGE_MAX_S) return `fixo com ${Math.round(e.fixAgeS)} s (limite ${FIX_AGE_MAX_S} s)`;
+  if (e.outcome !== 'vi' && e.sizePct !== null && !easyToSee(e.sizePct)) {
+    return `difícil de ver (${Math.round(e.sizePct)} % do disco)`;
+  }
+  return null;
+}
+
 /** Só interessa registar o que chega perto do disco (ou à banda da orla). */
 /**
  * O que merece ser registado (e alarmado): só o que passa perto do disco **daqui**.
@@ -321,6 +362,34 @@ export function createPredLog(kv: KV = browserKV()) {
     return persist(list);
   };
 
+  /**
+   * Liga uma observação à linha da previsão que ela responde e responde por ela.
+   *
+   * Critério: mesmo avião e mesmo alvo, com o instante previsto a menos de 60 s do que a
+   * observação tem — a previsão afina a cada fixo, por isso não se compara ao milissegundo.
+   * **Não sobrepõe uma resposta dada à mão** (`outcome !== null`): quem respondeu no painel
+   * sabe mais do que o formulário. Devolve a linha casada (ou `null` se não houver).
+   */
+  const answerFromObservation = (o: Observation): { id: string; outcome: Outcome; replied: boolean } | null => {
+    const target = o.target;
+    const cand = load()
+      .filter((e) => e.icao24 === o.icao24 && e.target === target)
+      .map((e) => ({ e, dt: Math.abs((e.entry ?? e.closest) - o.entry) }))
+      .filter((x) => x.dt <= 60_000)
+      .sort((a, b) => a.dt - b.dt)[0];
+    if (!cand) return null;
+    if (cand.e.outcome !== null) return { id: cand.e.id, outcome: cand.e.outcome, replied: false };
+    const { outcome, miss } = observationOutcome(o);
+    const answered: PredLogEntry[] = load().map((e) => ({
+      ...e,
+      outcome: e.id === cand.e.id ? outcome : e.outcome,
+      miss: e.id === cand.e.id ? miss : e.miss,
+      answeredAt: e.id === cand.e.id ? Date.now() : e.answeredAt,
+    }));
+    persist(answered);
+    return { id: cand.e.id, outcome, replied: true };
+  };
+
   /** Precisa por onde passou (opcional), relativo à previsão. */
   const setMiss = (id: string, miss: Miss | null): PredLogEntry[] =>
     persist(load().map((e) => (e.id === id ? { ...e, miss } : e)));
@@ -329,7 +398,7 @@ export function createPredLog(kv: KV = browserKV()) {
 
   const remove = (id: string): PredLogEntry[] => persist(load().filter((e) => e.id !== id));
 
-  return { load, record, answer, setMiss, clear, remove };
+  return { load, record, answer, answerFromObservation, setMiss, clear, remove };
 }
 
 export type PredLogStore = ReturnType<typeof createPredLog>;
@@ -359,6 +428,7 @@ export function predLogCsv(list: PredLogEntry[]): string {
     'previsto_entrada', 'previsto_mais_perto', 'registado_em',
     'sep_min_deg', 'desvio_dir_deg', 'desvio_alt_deg', 'raio_deg', 'tamanho_disco_pct', 'erro_deg', 'erro_s', 'distancia_km', 'confianca', 'dados',
     'fixo_hora', 'fixo_idade_s', 'fixo_lat', 'fixo_lon', 'fixo_alt_m', 'fixo_rumo', 'fixo_vel_ms', 'fixo_vr_ms',
+    'usavel_calibracao',
     'obs_lat', 'obs_lon', 'obs_alt_m', 'max_km', 'offset_pct',
   ].join(';');
   const rows = list.map((e) => [
@@ -367,6 +437,7 @@ export function predLogCsv(list: PredLogEntry[]): string {
     n(e.minSep, 3), n(e.dRight, 3), n(e.dUp, 3), n(e.radiusDeg, 3), n(e.sizePct, 1), n(e.errDeg, 3), n(e.errS, 1), n(e.rangeKm, 2), e.confidence, e.trust,
     iso(e.fix.posTime * 1000), String(e.fixAgeS), n(e.fix.lat, 5), n(e.fix.lon, 5), String(Math.round(e.fix.altM)),
     n(e.fix.track, 1), n(e.fix.velocity, 1), n(e.fix.vrate, 2),
+    usableForCalibration(e) ? '1' : '0',
     n(e.home.lat, 5), n(e.home.lon, 5), String(Math.round(e.home.alt)), String(e.settings.maxTravelKm),
     String(e.settings.aircraftOffsetPercent),
   ].join(';'));

@@ -4,10 +4,10 @@ import { Button } from './ui/button';
 import { useApp } from '../context/AppContext';
 import { fieldOfView } from '../lib/astro';
 import { cn } from '../lib/utils';
-import { easyToSee } from '../lib/planeSize';
+
 import { fmtNum, fmtTime } from '../lib/format';
 import {
-  MISSES, OUTCOMES, PREDLOG_EVENT, predLog, predLogCsv, predLogJson,
+  MISSES, notUsableReason, OUTCOMES, PREDLOG_EVENT, predLog, predLogCsv, predLogJson, usableForCalibration,
   type Miss, type Outcome, type PredLogEntry,
 } from '../lib/predLog';
 import {
@@ -165,9 +165,9 @@ export default function CalibPanel() {
                   {dirText(e) && <> · passa <strong className="font-medium">{dirText(e)}</strong></>}
                   {e.minSep > halfFov && <> · <span className="text-muted-foreground">fora do campo ({fmtNum(halfFov, 1)}°)</span></>}
                 </div>
-                {e.sizePct !== null && !easyToSee(e.sizePct) && (
+                {!usableForCalibration(e) && (
                   <div className="text-[11px] leading-snug text-chart-4">
-                    difícil de ver: {fmtNum(e.sizePct, 0)} % do disco — não conta para a calibração
+                    não conta para a calibração: {notUsableReason(e)}
                   </div>
                 )}
                 {missFor === e.id ? (

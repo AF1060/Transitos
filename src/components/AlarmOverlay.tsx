@@ -66,7 +66,17 @@ export default function AlarmOverlay() {
             {active.key.startsWith('air-') && (
               <Button size="sm" variant="secondary" onClick={() => {
                 const p = predictions.find((x) => x.entry !== null && aircraftAlarmKey(x.plane.icao24, target) === active.key);
-                if (p) { setObsPrefill({ icao24: p.plane.icao24, callsign: p.plane.callsign, target, entry: p.entry ?? p.closest, altM: p.plane.altM }); setObsOpen(true); }
+                if (p) {
+                  setObsPrefill({
+                    icao24: p.plane.icao24, callsign: p.plane.callsign, target,
+                    entry: p.entry ?? p.closest, altM: p.plane.altM,
+                    posTime: p.plane.posTime,
+                    minSep: p.minSep, dRight: p.dRight, dUp: p.dUp,
+                    radiusDeg: p.radiusDeg, rangeKm: p.rangeKm, sizePct: p.sizePct, wingKnown: p.wingKnown,
+                    predicted: p.entry !== null ? 'disco' : 'lado',
+                  });
+                  setObsOpen(true);
+                }
               }}>Registar</Button>
             )}
           </span>

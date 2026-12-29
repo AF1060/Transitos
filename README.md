@@ -337,6 +337,37 @@ Como o tamanho aparente cai com a distância, este filtro é, na prática, um fi
 - Testes: **`verify/sizeCheck.ts`** (W1–W5: tabela, matemática, limite dos 10 %, integração com
   `predict()`, registo/CSV/JSON e compatibilidade com exports antigos).
 
+### 18. Observações ligadas às previsões — e "cruzou o disco?" (2026-12-29)
+
+O registo de observações e o registo de previsões descreviam a **mesma passagem** sem se
+conhecerem: a observação guardava indicativo, hora, altitude e "vi/não vi"; a previsão guardava a
+geometria e ficava à espera de uma resposta no painel. Em 29/12 o utilizador confirmou três
+passagens lunares **pela observação** — e o painel continuou a dizer "não olhei" nas três.
+
+- **Ligação (`predLog.answerFromObservation`)**: ao gravar uma observação, procura-se a linha do
+  registo com o **mesmo avião e alvo** e o instante previsto a **≤ 60 s** (a previsão afina a
+  cada fixo, não se compara ao milissegundo). Se a linha ainda não tiver resposta, fica
+  respondida (`vi` se o utilizador viu, `nao-cruzou` se não); **nunca sobrepõe** uma resposta
+  dada à mão no painel — quem respondeu lá sabe mais. O `id` da linha fica gravado na observação
+  (`predId`), para se ver o par nos dois sentidos.
+- **«Por onde passou?» na observação** (`Observation.crossed` = `disco` | `lado` | `null`): em
+  29/12 **só uma das três** passagens cruzou o disco (TOM54E a 0,10° do centro); as outras duas
+  passaram a 0,16° e 0,35° **da orla**, ainda enquadráveis com a Lua ao lado. Sem esta pergunta,
+  as três contavam como trânsitos e a estatística mentia. A pré-selecção vem da previsão
+  ("passa ao lado" se não há entrada no disco) e o utilizador corrige se o céu disser outra coisa.
+- **A observação passa a levar a medida** (`Observation.geom`): separação mínima, **desvio com
+  sinal** (`dRight`/`dUp`), raio do disco, distância, tamanho aparente e **idade do fixo** — mais
+  o `typeCode`/cor da previsão. O CSV das observações ganhou as colunas `cruzou`, `sep_min_deg`,
+  `desvio_dir_deg`, `desvio_alt_deg`, `raio_deg`, `distancia_km`, `tamanho_disco_pct`,
+  `fixo_idade_s` e `previsao_id`. Linhas antigas continuam a ser lidas (campos opcionais).
+- **Correcção da regra de calibração** (a da secção 17 estava errada para as passagens pequenas):
+  `usableForCalibration` — **fixo > 60 s não conta** (o erro medido seria do fixo, não do
+  modelo); **passagem < 10 % do disco e não vista não conta** ("difícil de ver"); **um "vi"
+  conta sempre**, mesmo a 6,5 % — as três passagens de 29/12 estavam a 6,5–6,9 % e foram todas
+  vistas com teleobjectiva. O painel mostra o motivo (`notUsableReason`) e o CSV das previsões
+  ganhou a coluna `usavel_calibracao` (`1`/`0`).
+- Testes: **`verify/obsCheck.ts`** (O1–O6).
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|
@@ -355,6 +386,7 @@ Como o tamanho aparente cai com a distância, este filtro é, na prática, um fi
 | `verify/moonImageCheck.ts` (F1–F4, fotos da fase) | ✅ (2026-12-29) |
 | `verify/radarDiscCheck.ts` R6–R7 (banda de 8°, símbolo do radar) | ✅ (2026-12-29) |
 | `verify/sizeCheck.ts` (W1–W5, tamanho aparente) | ✅ (2026-12-29) |
+| `verify/obsCheck.ts` (O1–O6, observações ligadas às previsões) | ✅ (2026-12-29) |
 | Restantes harnesses (`ephem`, `phase`, `libParity`, `skyPath`, `radarDisc`, `descent`, `timing`, `transit`) | ✅ (2026-12-29) |
 
 Branch **`arena/7158b987-transitos`** pushed (`3025d58` trabalho completo + `2584ca4` recheck);
