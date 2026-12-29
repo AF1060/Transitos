@@ -2,6 +2,12 @@
   command = "npm run build"
   publish = "dist"
   functions = "netlify/functions"
+  # Não gastar um build quando o commit só mexe em documentação (.md): a Netlify só constrói
+  # quando o comando sai com código != 0. `git diff --quiet` sai com 0 quando NÃO há alterações
+  # fora dos .md → junta-se `&&` com uma segunda condição para o caso perigoso de
+  # CACHED_COMMIT_REF == COMMIT_REF (build sem cache: aí o diff é vazio mas o build TEM de correr).
+  # Se o comando falhar por qualquer motivo, a Netlify constrói — falha sempre para o lado seguro.
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ':(exclude)*.md' && [ \"$CACHED_COMMIT_REF\" != \"$COMMIT_REF\" ]"
 
   [build.environment]
     NODE_VERSION = "20"
