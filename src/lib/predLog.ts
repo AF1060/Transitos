@@ -93,6 +93,12 @@ export interface PredLogEntry {
   fixAgeS: number;
   home: { lat: number; lon: number; alt: number };
   settings: { maxTravelKm: number; aircraftOffsetPercent: number };
+  /**
+   * Tamanho aparente da passagem (% do diâmetro do disco) no momento em que foi registada.
+   * `null` nas linhas antigas (anteriores a 2026-12-29). Abaixo de 10 % a passagem é
+   * «difícil de ver» e **não conta para a calibração** — ver `src/lib/planeSize.ts`.
+   */
+  sizePct: number | null;
   outcome: Outcome | null;
   /** Por onde passou (só quando não cruzou e o utilizador precisou). */
   miss: Miss | null;
@@ -184,6 +190,7 @@ export function entryFrom(
     errDeg: p.errDeg,
     errS: p.errS,
     rangeKm: p.rangeKm,
+    sizePct: Number.isFinite(p.sizePct) ? p.sizePct : null,
     confidence: p.confidence,
     trust: p.trust,
     fix: {
@@ -245,6 +252,7 @@ const normalize = (e: PredLogEntry): PredLogEntry => ({
   miss: e.miss ?? null,
   dRight: Number.isFinite(e.dRight) ? (e.dRight as number) : null,
   dUp: Number.isFinite(e.dUp) ? (e.dUp as number) : null,
+  sizePct: Number.isFinite(e.sizePct) ? (e.sizePct as number) : null,
 });
 
 export function createPredLog(kv: KV = browserKV()) {
@@ -349,14 +357,14 @@ export function predLogCsv(list: PredLogEntry[]): string {
   const head = [
     'id', 'resultado', 'passou', 'respondido_em', 'voo', 'icao24', 'alvo',
     'previsto_entrada', 'previsto_mais_perto', 'registado_em',
-    'sep_min_deg', 'desvio_dir_deg', 'desvio_alt_deg', 'raio_deg', 'erro_deg', 'erro_s', 'distancia_km', 'confianca', 'dados',
+    'sep_min_deg', 'desvio_dir_deg', 'desvio_alt_deg', 'raio_deg', 'tamanho_disco_pct', 'erro_deg', 'erro_s', 'distancia_km', 'confianca', 'dados',
     'fixo_hora', 'fixo_idade_s', 'fixo_lat', 'fixo_lon', 'fixo_alt_m', 'fixo_rumo', 'fixo_vel_ms', 'fixo_vr_ms',
     'obs_lat', 'obs_lon', 'obs_alt_m', 'max_km', 'offset_pct',
   ].join(';');
   const rows = list.map((e) => [
     e.id, e.outcome ?? '', e.miss ?? '', iso(e.answeredAt), esc(e.callsign), e.icao24, e.target,
     iso(e.entry), iso(e.closest), iso(e.createdAt),
-    n(e.minSep, 3), n(e.dRight, 3), n(e.dUp, 3), n(e.radiusDeg, 3), n(e.errDeg, 3), n(e.errS, 1), n(e.rangeKm, 2), e.confidence, e.trust,
+    n(e.minSep, 3), n(e.dRight, 3), n(e.dUp, 3), n(e.radiusDeg, 3), n(e.sizePct, 1), n(e.errDeg, 3), n(e.errS, 1), n(e.rangeKm, 2), e.confidence, e.trust,
     iso(e.fix.posTime * 1000), String(e.fixAgeS), n(e.fix.lat, 5), n(e.fix.lon, 5), String(Math.round(e.fix.altM)),
     n(e.fix.track, 1), n(e.fix.velocity, 1), n(e.fix.vrate, 2),
     n(e.home.lat, 5), n(e.home.lon, 5), String(Math.round(e.home.alt)), String(e.settings.maxTravelKm),

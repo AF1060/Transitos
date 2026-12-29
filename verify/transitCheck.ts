@@ -271,7 +271,7 @@ function synthCase(target: Target, t0: number, staleS: number): Synth {
   }
   const startPos = staleS > 0 ? destination(cross, beta, dKm) : cross;
   const p: Plane = {
-    icao24: 'abc123', callsign: 'TST123', country: 'PT', posTime: (t0 - staleS * 1000) / 1000,
+    icao24: 'abc123', callsign: 'TST123', typeCode: 'A320', posTime: (t0 - staleS * 1000) / 1000,
     lat: startPos.lat, lon: startPos.lon, altM: g.h * 1000, velocity: speed, track, vrate: 0,
   };
   return { p, t0, target };
@@ -460,7 +460,7 @@ function s14() {
   line(`    (irrealizável em Lisboa: declinação lunar máx ±28,6° < lat 38,7°; possível até latitudes ≤28,6°)`);
   const d = new Date(Date.UTC(2026, 0, 15, 3, 0));
   const b = bodyTopo('Sol', d, HOME);
-  const dummy: Plane = { icao24: 'x', callsign: 'X', country: '', posTime: d.getTime() / 1000, lat: HOME.lat, lon: HOME.lon, altM: 10000, velocity: 250, track: 90, vrate: 0 };
+  const dummy: Plane = { icao24: 'x', callsign: 'X', typeCode: '', posTime: d.getTime() / 1000, lat: HOME.lat, lon: HOME.lon, altM: 10000, velocity: 250, track: 90, vrate: 0 };
   const r = predict(dummy, HOME, 'Sol', d.getTime(), 30, 0.8, 600);
   line(`  predict(Sol) à noite (el=${f4(b.el)}°): ${r === null ? 'null OK' : 'não devolveu null — REVER'}`);
 }
@@ -516,7 +516,7 @@ function s16() {
   const trSlow = turnRate(mk(0.1, 5, 8));
   line(`  turnRate(curva lenta 0,1°/s)        = ${f4(trSlow, 2)} °/s (esperado 0 — abaixo de 0,3) → ${trSlow === 0 ? 'OK' : 'REVER'}`);
   // (b) arco: chorda ≈ arco; reto intocado
-  const pArc: Plane = { icao24: 'x', callsign: 'X', country: '', posTime: 0, lat: 38.7, lon: -9.1, altM: 10000, velocity: 250, track: 90, vrate: 0, turn: 3 };
+  const pArc: Plane = { icao24: 'x', callsign: 'X', typeCode: '', posTime: 0, lat: 38.7, lon: -9.1, altM: 10000, velocity: 250, track: 90, vrate: 0, turn: 3 };
   const dArc = haversineKm(pArc, planeAt(pArc, 12_000));
   const dStraight = (250 * 12) / 1000;
   const arcOk = dArc > dStraight * 0.97 && dArc <= dStraight + 0.001;

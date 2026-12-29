@@ -38,7 +38,7 @@ const cross = destination(HOME, sun.az, dKm);
 const TRACK = (sun.az + 90) % 360;
 const start = destination(cross, (TRACK + 180) % 360, (V * LEAD_S) / 1000);
 const planeWith = (vrate: number, altM = ALT): Plane => ({
-  icao24: '4caf00', callsign: 'TESTE', country: 'PT', posTime: now / 1000 - 3,
+  icao24: '4caf00', callsign: 'TESTE', typeCode: 'A320', posTime: now / 1000 - 3,
   lat: start.lat, lon: start.lon, altM, velocity: V, track: TRACK, vrate,
 });
 const mins = (ms: number | null) => (ms === null ? 'null' : `${((ms - now) / 1000).toFixed(0)} s`);

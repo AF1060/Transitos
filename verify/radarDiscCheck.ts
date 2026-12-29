@@ -94,7 +94,8 @@ const pred = (over: Partial<PlanePrediction> = {}): PlanePrediction =>
   ({
     closest: 0, minSep: 0.2, entry: null, marginEntry: null, inDiscS: 0, errDeg: 0.3, errS: 1,
     rangeKm: 10, confidence: 'alta', trust: 'alta', radiusDeg: 0.28, alternatives: [],
-    plane: { icao24: 'x', callsign: 'X', country: 'PT', posTime: 0, lat: 0, lon: 0, altM: 0, velocity: 0, track: 0, vrate: 0 },
+    sizePct: 30, wingKnown: true,
+    plane: { icao24: 'x', callsign: 'X', typeCode: 'A320', posTime: 0, lat: 0, lon: 0, altM: 0, velocity: 0, track: 0, vrate: 0 },
     ...over,
   }) as PlanePrediction;
 ok(NEAR_SEP_DEG === 8, 'R6 limite de 8° ao centro do disco (era 15° até 2026-12-29)');

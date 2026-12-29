@@ -43,7 +43,7 @@ const HOME = { lat: 38.7535, lon: -8.9565, alt: 60 };
 const SETTINGS = { maxTravelKm: 30, aircraftOffsetPercent: 80 };
 
 const plane = (over: Partial<Plane> = {}): Plane => ({
-  icao24: '4caf00', callsign: 'EWG1KG', country: 'Portugal', posTime: (T0 - 20_000) / 1000,
+  icao24: '4caf00', callsign: 'EWG1KG', typeCode: 'A320', posTime: (T0 - 20_000) / 1000,
   lat: 38.847, lon: -8.611, altM: 11582, velocity: 205, track: 39, vrate: 0,
   turn: 0, maneuvering: false, ...over,
 });
@@ -52,7 +52,7 @@ const pred = (over: Partial<PlanePrediction> = {}): PlanePrediction => ({
   plane: plane(), closest: T0 + 30_000, minSep: 0.004, entry: T0 + 29_000, marginEntry: T0 + 20_000,
   inDiscS: 0.31, errDeg: 0.247, errS: 7, rangeKm: 34.4,
   confidence: 'média', trust: 'alta', radiusDeg: 0.281, alternatives: [],
-  dRight: 0.4, dUp: -0.2, ...over,
+  dRight: 0.4, dUp: -0.2, sizePct: 12.4, wingKnown: true, ...over,
 });
 
 // ── P1: retrato completo ──────────────────────────────────────────────────────

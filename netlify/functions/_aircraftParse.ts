@@ -4,7 +4,10 @@
 import { geoidAt } from './_geoid';
 
 export interface RawPlane {
-  icao24: string; callsign: string; country: string; posTime: number;
+  icao24: string; callsign: string; posTime: number;
+  /** Código ICAO do tipo de avião (campo `t` do tar1090), ex. "B738" — chama-se `country`
+   *  nos exports antigos. Usado para estimar a envergadura (src/lib/planeSize.ts). */
+  typeCode: string;
   lat: number; lon: number; altM: number; velocity: number; track: number; vrate: number;
 }
 
@@ -26,7 +29,7 @@ export function parseTar1090(j: { now: number; ac?: Record<string, unknown>[] })
     .map((a) => ({
       icao24: String(a.hex),
       callsign: String(a.flight ?? '').trim() || String(a.r ?? a.hex).toUpperCase(),
-      country: String(a.t ?? ''),
+      typeCode: String(a.t ?? ''),
       posTime: nowS - Number(a.seen_pos ?? 0),
       lat: Number(a.lat), lon: Number(a.lon),
       // alt_geom = altura GNSS acima do elipsoide (usar tal qual); alt_baro ≈ nível do
