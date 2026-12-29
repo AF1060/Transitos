@@ -8,7 +8,8 @@
  *   O3  `answerFromObservation` casa a observação com a linha certa (mesmo avião/alvo, instante
  *       a ≤ 60 s), **não sobrepõe** uma resposta dada à mão e devolve `null` quando não há par;
  *   O4  `observationOutcome`: visto → `vi`; não visto → `nao-cruzou`;
- *   O5  `usableForCalibration` / `notUsableReason`: fixo > 60 s não conta; passagem pequena e
+ *   O5  `usableForCalibration` / `notUsableReason`: fixo > 60 s não conta; fora da banda de 8°
+ *       não conta (caso TAM8149: previsão derivou para 22° do centro); passagem pequena e
  *       **não vista** não conta; **um "vi" conta sempre** (as três de 29/12 estavam a 6,5–6,9 %
  *       e foram vistas) — e o CSV traz a coluna `usavel_calibracao`;
  *   O6  o CSV das observações traz as colunas novas e continua a abrir no Excel em PT (`;`).
@@ -98,6 +99,11 @@ ok(usableForCalibration({ ...base, sizePct: 6.5, fixAgeS: 10, outcome: 'vi' }),
   'O5 6,5 % do disco mas VISTO → conta sempre');
 ok(notUsableReason({ ...base, sizePct: 6.5, fixAgeS: 10, outcome: null })?.includes('difícil de ver') === true,
   'O5 o motivo é "difícil de ver"');
+// Banda: a previsão do TAM8149 derivou para 22,34° do centro — não se pergunta nem conta.
+ok(!usableForCalibration({ ...base, minSep: 22.34, fixAgeS: 1, outcome: 'vi' }),
+  'O5 a 22,3° do centro (fora da banda de 8°) → não conta, nem sequer quando visto');
+ok(notUsableReason({ ...base, minSep: 22.34, fixAgeS: 1, outcome: null })?.includes('fora da banda') === true,
+  'O5 e o motivo é "fora da banda"');
 ok(usableForCalibration({ ...base, sizePct: null, fixAgeS: 10, outcome: null }),
   'O5 tamanho desconhecido (linhas antigas) → não se penaliza');
 const csv = predLogCsv([{ ...base, outcome: 'vi' }, { ...base, id: 'b', sizePct: 3, outcome: 'nao-cruzou' }]).split('\n');

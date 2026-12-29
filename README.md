@@ -3,6 +3,8 @@
 App pessoal de previsão de trânsitos de aviões (e ISS) sobre o disco solar/lunar — frontend
 Vite/React, backend Netlify Functions, Postgres.
 
+**Versão 2.0.0** (2026-12-29) — o carimbo do build aparece em Definições (`v2.0.0 · build …`).
+
 > **README reescrito a 2026-12-11.** Documenta as alterações feitas na sessão de dez de 2026 e o
 > que resta a fazer. O conteúdo anterior (migração da Zite, instruções de deploy, limitações
 > originais) continua no histórico do ficheiro:
@@ -368,6 +370,28 @@ passagens lunares **pela observação** — e o painel continuou a dizer "não o
   ganhou a coluna `usavel_calibracao` (`1`/`0`).
 - Testes: **`verify/obsCheck.ts`** (O1–O6).
 
+### 19. Versão 2.0 e carimbo do build — e a banda na calibração (2026-12-29)
+
+**a) Versão 2.0.0 e carimbo do commit.**
+A Netlify, quando entram commits seguidos no mesmo ramo, **dispensa os deploys antigos**
+("Deploy skipped for sollua — a new one was scheduled for the same branch"). Sem carimbo ficávamos
+a adivinhar se o telemóvel já tinha a versão nova. Agora:
+
+- `package.json` e `src/lib/version.ts` dizem **2.0.0** (o teste garante que não divergem);
+- o `vite.config.ts` injeta o **SHA do commit** (`COMMIT_REF`, que a Netlify dá ao build) como
+  `__COMMIT_REF__`; fora de um build vale `local`;
+- **Definições → Sobre** mostra `v2.0.0 · build fddc8e9` (7 caracteres) e explica o que fazer se
+  o carimbo for mais velho do que o último commit.
+- Testes: **`verify/versionCheck.ts`** (V1–V3). Verificado no build: com
+  `COMMIT_REF=testabc1234 npm run build` o bundle contém o SHA; sem a variável, `local`.
+
+**b) Fora da banda não se pergunta "por onde passou".**
+O TAM8149 (29/12) entrou no registo com uma estimativa inicial dentro da banda e **derivou para
+22,34° do centro** — o painel perguntava "por onde passou?" a uma passagem que não tem resposta
+possível. Agora `usableForCalibration`/`notUsableReason` têm uma terceira razão (**fora da banda
+de 8°**) e o botão "Não cruzou" deixou de abrir a escolha de direção nesses casos (a linha pode
+na mesma ser respondida e fechada). Testes: **`verify/obsCheck.ts`** O5.
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|
@@ -387,6 +411,7 @@ passagens lunares **pela observação** — e o painel continuou a dizer "não o
 | `verify/radarDiscCheck.ts` R6–R7 (banda de 8°, símbolo do radar) | ✅ (2026-12-29) |
 | `verify/sizeCheck.ts` (W1–W5, tamanho aparente) | ✅ (2026-12-29) |
 | `verify/obsCheck.ts` (O1–O6, observações ligadas às previsões) | ✅ (2026-12-29) |
+| `verify/versionCheck.ts` (V1–V3, versão 2.0 e carimbo do build) | ✅ (2026-12-29) |
 | Restantes harnesses (`ephem`, `phase`, `libParity`, `skyPath`, `radarDisc`, `descent`, `timing`, `transit`) | ✅ (2026-12-29) |
 
 Branch **`arena/7158b987-transitos`** pushed (`3025d58` trabalho completo + `2584ca4` recheck);

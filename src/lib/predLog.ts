@@ -17,7 +17,7 @@
  * um armazenamento em memória e não precisam de browser.
  */
 
-import { FIX_AGE_MAX_S, isNearDisc, type Plane, type PlanePrediction } from './aircraft';
+import { FIX_AGE_MAX_S, isNearDisc, NEAR_SEP_DEG, type Plane, type PlanePrediction } from './aircraft';
 import { easyToSee } from './planeSize';
 import type { Observation } from './observations';
 
@@ -222,10 +222,13 @@ export function observationOutcome(o: { seen: boolean }): { outcome: Outcome; mi
 /**
  * Esta linha serve para calibrar o modelo?
  *
- * Duas razões para não servir:
+ * Três razões para não servir:
  *  1. **fixo velho** (mais de `FIX_AGE_MAX_S`): a previsão foi feita com dados que já não
  *     descrevem o avião — o erro medido seria do fixo, não do modelo;
- *  2. **passagem abaixo de 10 % do disco E não vista**: é «difícil de ver», e um "não vi" num
+ *  2. **fora da banda** (`NEAR_SEP_DEG`): a previsão afinou para 22° do centro (aconteceu com o
+ *     TAM8149 a 29/12 — entrou na banda com uma estimativa má e derivou para longe). Perguntar
+ *     "por onde passou" a 22° não tem resposta possível e não mede nada;
+ *  3. **passagem abaixo de 10 % do disco E não vista**: é «difícil de ver», e um "não vi" num
  *     risco de 4 % não é erro do modelo (decisão de 2026-12-29).
  *
  * **Um "vi" conta sempre**, mesmo a 6 %: as três passagens lunares de 29/12 estavam a 6,5–6,9 %
@@ -234,6 +237,7 @@ export function observationOutcome(o: { seen: boolean }): { outcome: Outcome; mi
  */
 export function usableForCalibration(e: PredLogEntry): boolean {
   if (e.fixAgeS > FIX_AGE_MAX_S) return false;
+  if (e.minSep > NEAR_SEP_DEG) return false;
   if (e.outcome === 'vi') return true;
   if (e.sizePct !== null && !easyToSee(e.sizePct)) return false;
   return true;
@@ -242,6 +246,7 @@ export function usableForCalibration(e: PredLogEntry): boolean {
 /** Porque é que a linha não conta (para a UI). `null` = conta. */
 export function notUsableReason(e: PredLogEntry): string | null {
   if (e.fixAgeS > FIX_AGE_MAX_S) return `fixo com ${Math.round(e.fixAgeS)} s (limite ${FIX_AGE_MAX_S} s)`;
+  if (e.minSep > NEAR_SEP_DEG) return `fora da banda: ${e.minSep.toFixed(1)}° do centro (limite ${NEAR_SEP_DEG}°)`;
   if (e.outcome !== 'vi' && e.sizePct !== null && !easyToSee(e.sizePct)) {
     return `difícil de ver (${Math.round(e.sizePct)} % do disco)`;
   }
