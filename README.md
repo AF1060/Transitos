@@ -392,6 +392,46 @@ possível. Agora `usableForCalibration`/`notUsableReason` têm uma terceira raz�
 de 8°**) e o botão "Não cruzou" deixou de abrir a escolha de direção nesses casos (a linha pode
 na mesma ser respondida e fechada). Testes: **`verify/obsCheck.ts`** O5.
 
+### 20. Deploy sem gastar builds da Netlify (2026-12-29)
+
+A conta Netlify ficou **sem créditos de build**: os últimos deploys não seguiram. Produção
+continua a funcionar (o último deploy bom fica no ar), só não recebe as alterações novas — o
+`main` está à frente do site.
+
+**O que ficou por publicar**: #44 (observações ligadas às previsões, «cruzou o disco / passou ao
+lado», medida guardada) e #45 (versão 2.0.0 + carimbo do build). Chegam juntos no próximo deploy
+bem-sucedido.
+
+**a) Deploy a partir do computador, sem builds da Netlify.** O CLI constrói **localmente** e
+envia os ficheiros já prontos — não consome minutos de build. As variáveis de ambiente
+(`DATABASE_URL`, etc.) ficam guardadas no site e são usadas tal equal.
+
+1. Instalar o Node 20 (nodejs.org) se ainda não houver.
+2. `npm install -g netlify-cli`
+3. `netlify login` → abre o browser → *Authorize*.
+4. `git clone https://github.com/AF1060/Transitos.git` e `cd Transitos`.
+5. `netlify link` → escolher **"Use current git remote origin"** → site **sollua**.
+6. `npm ci`
+7. `netlify deploy --prod`  ← constrói localmente (lê o `netlify.toml`) e publica **web + funções**.
+8. Confirmar: **Definições → Sobre** deve mostrar `v2.0.0 · build <sha>`. (O cartão só existe a
+   partir do #45 — se ainda não aparecer, o deploy não chegou.)
+
+Se a Netlify recusar o upload por falta de créditos, não há nada a fazer além de esperar pelo
+reinício do ciclo.
+
+**b) Não usar "arrastar a pasta `dist`" para Deploys.** Um deploy manual só de estáticos **não
+leva `netlify/functions`** — o coletor de passagens, `/api/getAircraft`, as definições no servidor
+e as estatísticas deixavam de responder.
+
+**c) Reduzir o consumo futuro** (só `main` passa a construir):
+
+- Site configuration → **Build & deploy** → **Branches and deploy contexts**:
+  - *Deploy previews* → **Don't deploy pull requests** (cada PR estava a gerar um build que
+    ninguém usava);
+  - *Branch deploys* → **None**.
+- Juntar alterações: menos commits em `main` = menos builds. (O trabalho continua a chegar por PR;
+  só se evita o "merge a cada meia hora".)
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|
