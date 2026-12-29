@@ -3,8 +3,8 @@
  *
  * O que fixa:
  *   F1  cada fase escolhe a foto certa e do lado certo (crescente → luz à direita; minguante →
- *       luz à esquerda), e a gibosa minguante é a gibosa crescente ESPELHADA (é a única foto que
- *       falta — pedida ao utilizador);
+ *       luz à esquerda) e a gibosa minguante tem foto PRÓPRIA (chegou a 2026-12-29; antes era a
+ *       crescente espelhada);
  *   F2  a foto e o NOME nunca divergem: para todas as fases ao longo de um ano, o `id` devolvido
  *       por `moonPhaseImage` tem de casar com o nome de `moonInfo` (era este o defeito de 29/12);
  *   F3  os ficheiros existem, são WebP, quadrados 512×512 e leves (a Netlify serve-os a cada
@@ -41,7 +41,7 @@ const cases: [number, number, string, boolean][] = [
   [90, 0.50, 'quarto-crescente', false],
   [135, 0.75, 'gibosa', false],
   [180, 1.00, 'cheia', false],
-  [225, 0.75, 'gibosa-minguante', true],
+  [225, 0.75, 'gibosa-minguante', false],
   [270, 0.50, 'quarto-minguante', false],
   [315, 0.25, 'minguante', false],
 ];
@@ -51,8 +51,11 @@ for (const [a, i, id, mirror] of cases) {
   ok(img.id === id && img.mirror === mirror,
     `F1 ${a}° / ${(i * 100).toFixed(0)} % → ${id}${mirror ? ' (espelhada)' : ''}`);
 }
-ok(moonPhaseImage(225, 0.75).src === moonPhaseImage(135, 0.75).src, 'F1 a gibosa minguante usa o mesmo ficheiro que a crescente');
-ok(PHASES.filter((p) => !p.waxing).length === 2, 'F1 duas fotos do lado minguante (quarto + minguante)');
+ok(moonPhaseImage(225, 0.75).src !== moonPhaseImage(135, 0.75).src, 'F1 a gibosa minguante tem foto própria (já não é a crescente espelhada)');
+ok(moonPhaseImage(225, 0.75).src!.endsWith('/gibosa-minguante.webp'), 'F1 e vem do ficheiro certo');
+ok(PHASES.filter((p) => !p.waxing).length === 3, 'F1 três fotos do lado minguante (gibosa + quarto + minguante)');
+ok(PHASES.length === 7, 'F1 sete fotos ao todo (as seis do primeiro envio + a gibosa minguante)');
+ok(PHASES.some((p) => p.id === 'gibosa-minguante'), 'F1 a gibosa minguante está na tabela PHASES');
 
 // ── F2: imagem e nome nunca divergem (um ano inteiro, cada 6 h) ──────────────
 const NOME_PARA_ID: Record<string, string> = {
@@ -94,7 +97,7 @@ const sizeOf = (file: string): { w: number; h: number } | null => {
   return null;
 };
 let total = 0;
-const files = ['cheia', 'crescente', 'gibosa', 'quarto-crescente', 'quarto-minguante', 'minguante'];
+const files = ['cheia', 'crescente', 'gibosa', 'gibosa-minguante', 'quarto-crescente', 'quarto-minguante', 'minguante'];
 for (const f of files) {
   const file = path.join(ROOT, 'public/visor/fases', `${f}.webp`);
   const exists = fs.existsSync(file);
@@ -106,8 +109,11 @@ for (const f of files) {
   ok(!!dim && dim.w === 512 && dim.h === 512, `F3 ${f}.webp é 512×512 (${dim ? `${dim.w}×${dim.h}` : 'ilegível'})`);
   ok(kb < 60, `F3 ${f}.webp tem menos de 60 KB (${kb.toFixed(1)} KB)`);
 }
-ok(total < 200, `F3 as seis fotos juntas pesam menos de 200 KB (${total.toFixed(0)} KB)`);
+ok(total < 200, `F3 as sete fotos juntas pesam menos de 200 KB (${total.toFixed(0)} KB)`);
 ok(PHASES.every((p) => fs.existsSync(path.join(ROOT, 'public/visor/fases', p.file))), 'F3 toda a tabela PHASES aponta para ficheiros existentes');
+
+ok([0, 45, 90, 135, 180, 225, 270, 315].every((a) => moonPhaseImage(a, 0.5).mirror === false),
+  'F1 nenhuma fase usa o espelho (todas têm foto) — o mecanismo fica para quando faltar alguma');
 
 console.log(fail ? `\n${fail} falha(s)` : '\nTudo OK');
 process.exit(fail ? 1 : 0);
