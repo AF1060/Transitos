@@ -37,6 +37,18 @@ export function radarScreenHeadingDeg(track: number): number {
   return 180 + track;
 }
 
+/**
+ * Como desenhar cada avião no radar.
+ *
+ * Com ~100 aviões no ecrã de 80 km, uma silhueta para cada um enchia o radar de "bichos" e
+ * o disco deixava de mandar. A regra (decisão do utilizador, 2026-12-29): **silhueta só para
+ * quem vai passar na banda do disco**; todo o resto é um **ponto** com um traço curto do rumo
+ * — informa sem competir. Ver `isNearDisc` em aircraft.ts.
+ */
+export type RadarSymbol = 'silhueta' | 'ponto';
+export const radarSymbol = (passesNearDisc: boolean): RadarSymbol =>
+  (passesNearDisc ? 'silhueta' : 'ponto');
+
 /** Pontos cardeais por azimute (o texto é colocado com `radarXY`). */
 export const RADAR_CARDINALS: { label: string; az: number }[] = [
   { label: 'S', az: 180 },

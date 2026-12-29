@@ -12,6 +12,7 @@
  * Correr: npx tsx verify/radarDiscCheck.ts
  */
 import { NEAR_SEP_DEG, isNearDisc, type PlanePrediction } from '../src/lib/aircraft';
+import { radarSymbol } from '../src/lib/radar';
 import { PLANE_PATH, RADAR_CARDINALS, radarScreenHeadingDeg, radarXY } from '../src/lib/radar';
 
 let fail = 0;
@@ -96,12 +97,24 @@ const pred = (over: Partial<PlanePrediction> = {}): PlanePrediction =>
     plane: { icao24: 'x', callsign: 'X', country: 'PT', posTime: 0, lat: 0, lon: 0, altM: 0, velocity: 0, track: 0, vrate: 0 },
     ...over,
   }) as PlanePrediction;
-ok(NEAR_SEP_DEG === 15, 'R6 limite de 15° ao centro do disco');
+ok(NEAR_SEP_DEG === 8, 'R6 limite de 8° ao centro do disco (era 15° até 2026-12-29)');
 ok(isNearDisc(pred({ entry: 1 })), 'R6 entra no disco (mesmo a 114°? não: entry manda)');
 ok(isNearDisc(pred({ minSep: 0.5 })), 'R6 a 0,5° do centro → perto');
-ok(isNearDisc(pred({ minSep: 15 })), 'R6 a 15° do centro → perto (limite incluído)');
-ok(!isNearDisc(pred({ minSep: 16 })), 'R6 a 16° do centro → longe');
+ok(isNearDisc(pred({ minSep: 3.54 })), 'R6 a 3,5° (TAP1906, 28/12) continua a entrar');
+ok(isNearDisc(pred({ minSep: 5.14 })), 'R6 a 5,1° (RYR90GC, 28/12) continua a entrar');
+ok(isNearDisc(pred({ minSep: 8 })), 'R6 a 8° do centro → perto (limite incluído)');
+ok(!isNearDisc(pred({ minSep: 9 })), 'R6 a 9° do centro → longe');
+ok(!isNearDisc(pred({ minSep: 12 })), 'R6 a 12° do centro → longe (antes entrava com o limite de 15°)');
 ok(!isNearDisc(pred({ minSep: 114 })), 'R6 a 114° do centro (a levantar do aeroporto) → longe');
+
+// ── R7: símbolo do radar (híbrido, decisão de 2026-12-29) ────────────────────
+// Com ~100 aviões no ecrã, uma silhueta para cada um tapava o disco: silhueta só para quem
+// vai passar na banda; o resto são pontos.
+ok(radarSymbol(true) === 'silhueta', 'R7 quem vai passar na banda → silhueta');
+ok(radarSymbol(false) === 'ponto', 'R7 o resto do tráfego → ponto');
+ok(radarSymbol(isNearDisc(pred({ entry: 1 }))) === 'silhueta', 'R7 a regra do desenho segue `isNearDisc` (cruza o disco)');
+ok(radarSymbol(isNearDisc(pred({ minSep: 5 }))) === 'silhueta', 'R7 a regra do desenho segue `isNearDisc` (5° do centro)');
+ok(radarSymbol(isNearDisc(pred({ minSep: 30 }))) === 'ponto', 'R7 a 30° do centro → ponto');
 
 console.log(fail === 0 ? '\nTODAS AS VERIFICAÇÕES OK' : `\n${fail} FALHAS`);
 process.exit(fail === 0 ? 0 : 1);

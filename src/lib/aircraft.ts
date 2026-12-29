@@ -39,10 +39,15 @@ export const FIX_AGE_MAX_S = 60;
  * lado do céu; um avião que acabou de levantar está a 2° de elevação quando o Sol está a
  * 30°. Em nenhum dos casos há cruzamento possível, por muito tempo que se espere.
  *
- * 15° é generoso: o erro do modelo chega a ~3° aos 60 s, e a margem do disco (2°) já
- * entra na conta — o que fica de fora não é "quase", é outro sítio do céu.
+ * **8° desde 2026-12-29** (era 15°). A 15° a lista enchia-se de passagens que ninguém vai ver:
+ * com 600 mm o campo é 1,65°, e mesmo à vista desarmada um avião a 15° do Sol está a ~28
+ * diâmetros solares de distância. A 8° continua a haver folga de sobra para o erro do modelo
+ * (~3° aos 60 s) e para a margem do disco, e ficam de fora só as passagens que não têm
+ * interesse prático. Decisão do utilizador (2026-12-29); consequência assumida: o registo de
+ * previsões deixa de gravar as passagens entre 8° e 15° — menos matéria para calibrar, mas
+ * também menos ruído por responder.
  */
-export const NEAR_SEP_DEG = 15;
+export const NEAR_SEP_DEG = 8;
 
 /**
  * Chave do alarme de um avião: **uma passagem = um aviso**.

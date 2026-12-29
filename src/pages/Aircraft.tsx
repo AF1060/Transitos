@@ -6,7 +6,7 @@ import { cn } from '../lib/utils';
 import { useApp } from '../context/AppContext';
 import { useAircraft, RADAR_KM, STALE_MS } from '../context/AircraftContext';
 import { isNearDisc, numberedPasses, planeAt, planePolar, planeTrack, PlanePrediction, NEAR_SEP_DEG, TRACK_COLORS } from '../lib/aircraft';
-import { PLANE_PATH, RADAR_CARDINALS, radarScreenHeadingDeg, radarXY } from '../lib/radar';
+import { PLANE_PATH, RADAR_CARDINALS, radarScreenHeadingDeg, radarSymbol, radarXY } from '../lib/radar';
 import { compass } from '../lib/geo';
 import { Navigation } from 'lucide-react';
 import { bodyTopo, fieldOfView } from '../lib/astro';
@@ -223,16 +223,32 @@ function RadarView({ predictions, now, showFar }: { predictions: PlanePrediction
         const isHot = hot.has(p.icao24);
         const isFar = elsewhere.has(p.icao24);
         const color = isHot ? 'hsl(var(--primary))' : isFar ? 'hsl(var(--chart-4))' : 'hsl(var(--foreground))';
-        // Silhueta com o nariz no rumo do avião: a orientação passa a ler-se da forma,
-        // não de um traço. Esbatida quando não interessa, para o disco continuar a mandar.
-        const big = isHot || isFar;
+        // Silhueta SÓ para quem vai passar na banda do disco (decisão de 2026-12-29): com ~100
+        // aviões no ecrã, uma forma para cada um tapava o disco. O resto é um ponto com um traço
+        // curto do rumo — o rumo continua a ler-se, mas sem competir com o que interessa.
+        const symbol = radarSymbol(isHot);
+        const nose = (radarScreenHeadingDeg(p.track) * Math.PI) / 180;
+        const tick = 3;
         return (
           <g key={p.icao24}>
             {isHot && <circle cx={x} cy={y} r={4.6} fill="hsl(var(--primary))" fillOpacity={0.15} />}
-            <g transform={`translate(${x},${y}) rotate(${radarScreenHeadingDeg(p.track)}) scale(${big ? 1.35 : 1})`}>
-              <path d={PLANE_PATH} fill={color} fillOpacity={big ? 0.95 : 0.45} stroke="hsl(var(--background))" strokeWidth={0.3} strokeLinejoin="round" />
-            </g>
-            {big && <text x={x + 3.2} y={y + 1.4} fontSize={3.5} fill={color}>{p.callsign}</text>}
+            {symbol === 'silhueta' ? (
+              <>
+                <g transform={`translate(${x},${y}) rotate(${radarScreenHeadingDeg(p.track)}) scale(1.35)`}>
+                  <path d={PLANE_PATH} fill={color} fillOpacity={0.95} stroke="hsl(var(--background))" strokeWidth={0.3} strokeLinejoin="round" />
+                </g>
+                <text x={x + 3.2} y={y + 1.4} fontSize={3.5} fill={color}>{p.callsign}</text>
+              </>
+            ) : (
+              <>
+                <line
+                  x1={x} y1={y}
+                  x2={x + tick * Math.sin(nose)} y2={y - tick * Math.cos(nose)}
+                  stroke={color} strokeOpacity={0.45} strokeWidth={0.5}
+                />
+                <circle cx={x} cy={y} r={2} fill={color} fillOpacity={isFar ? 0.6 : 0.45} />
+              </>
+            )}
           </g>
         );
       })}
@@ -244,15 +260,15 @@ function RadarView({ predictions, now, showFar }: { predictions: PlanePrediction
       </li>
       {showFar && (
         <li className="flex items-center gap-1.5">
-          <svg viewBox="-4 -4 8 8" className="h-3 w-3"><path d={PLANE_PATH} fill="hsl(var(--chart-4))" /></svg>
+          <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: 'hsl(var(--chart-4))' }} />
           Só noutro local (deslocar-se)
         </li>
       )}
       <li className="flex items-center gap-1.5">
-        <svg viewBox="-4 -4 8 8" className="h-3 w-3"><path d={PLANE_PATH} fill="hsl(var(--foreground))" fillOpacity={0.4} /></svg>
-        Outro avião
+        <span className="inline-block h-1.5 w-1.5 rounded-full bg-foreground/50" />
+        Outro avião (ponto)
       </li>
-      <li className="flex items-center gap-1.5">Nariz = rumo do avião</li>
+      <li className="flex items-center gap-1.5">Silhueta: nariz = rumo · ponto: traço = rumo</li>
       <li className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-primary/60" />Distância máx. de deslocação ({settings.maxTravelKm} km)</li>
       <li className="flex items-center gap-1.5"><span className="inline-block h-0 w-3 border-t border-dashed border-primary" />Direção do {target}</li>
       <li className="flex items-center gap-1.5"><span className="font-semibold text-foreground">+</span>A sua posição</li>
