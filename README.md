@@ -423,12 +423,14 @@ reinício do ciclo.
 leva `netlify/functions`** — o coletor de passagens, `/api/getAircraft`, as definições no servidor
 e as estatísticas deixavam de responder.
 
-**c) Reduzir o consumo futuro** (só `main` passa a construir):
+**c) Reduzir o consumo futuro.**
 
-- Site configuration → **Build & deploy** → **Branches and deploy contexts**:
-  - *Deploy previews* → **Don't deploy pull requests** (cada PR estava a gerar um build que
-    ninguém usava);
-  - *Branch deploys* → **None**.
+> **Correcção (2026-12-29, depois de ver a página de configuração)**: os *deploy previews* **já
+> estavam desligados** (*Don't deploy pull requests*) e os *branch deploys* limitados à produção.
+> Portanto o consumo foi **um build de produção por merge** — ~45 nesta sessão — e não builds de
+> preview. A poupança tem de vir de **menos merges** e de **não construir quando o commit só mexe
+> em documentação** (ver §22).
+
 - Juntar alterações: menos commits em `main` = menos builds. (O trabalho continua a chegar por PR;
   só se evita o "merge a cada meia hora".)
 
@@ -472,6 +474,32 @@ trocar funcionalidade por uma poupança de ~2 MB/dia. Fora de questão.
 
 **Testes**: `verify/savingsCheck.ts` (S1–S8).
 
+### 22. Não construir quando o commit só mexe em documentação (2026-12-29)
+
+Confirmado na página *Branches and deploy contexts*: **Deploy Previews: Don't deploy pull
+requests** e **Branch deploys: Deploy only the production branch**. Logo, o que custa é **um
+build de produção por merge** — e vários PRs desta sessão só mudaram o README.
+
+`netlify.toml` ganhou uma regra `[build] ignore`:
+
+```
+git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ':(exclude)*.md' && [ "$CACHED_COMMIT_REF" != "$COMMIT_REF" ]
+```
+
+A Netlify **dispensa o build quando o comando sai com 0**. Lido ao contrário: só salta quando
+*nenhum* ficheiro fora dos `.md` mudou **e** as referências são diferentes. Duas salvaguardas
+deliberadas:
+
+- a segunda condição evita o caso perigoso de **build sem cache** (`CACHED_COMMIT_REF` ==
+  `COMMIT_REF`): aí o `git diff` vem vazio, mas o build **tem** de correr;
+- se o comando falhar por qualquer razão (git ausente, ref inválida), a Netlify **constrói** —
+  a regra falha sempre para o lado seguro.
+
+**Testes**: `verify/netlifyCheck.ts` (N0–N6) executa a regra **a sério**, num repositório git
+temporário: doc → skip · doc em subpasta → skip · código → build · sem cache → build · código+doc
+→ build · e ainda a estrutura do `netlify.toml` (publish/functions/Node 20, ordem dos redirects
+com a SPA **depois** de `/api/*`, cabeçalhos de cache).
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|
@@ -493,6 +521,7 @@ trocar funcionalidade por uma poupança de ~2 MB/dia. Fora de questão.
 | `verify/obsCheck.ts` (O1–O6, observações ligadas às previsões) | ✅ (2026-12-29) |
 | `verify/versionCheck.ts` (V1–V3, versão 2.0 e carimbo do build) | ✅ (2026-12-29) |
 | `verify/savingsCheck.ts` (S1–S8, cache de respostas/stale-while-revalidate) | ✅ (2026-12-29) |
+| `verify/netlifyCheck.ts` (N0–N6, `netlify.toml` e a regra `ignore`, executada a sério) | ✅ (2026-12-29) |
 | Restantes harnesses (`ephem`, `phase`, `libParity`, `skyPath`, `radarDisc`, `descent`, `timing`, `transit`) | ✅ (2026-12-29) |
 
 Branch **`arena/7158b987-transitos`** pushed (`3025d58` trabalho completo + `2584ca4` recheck);
