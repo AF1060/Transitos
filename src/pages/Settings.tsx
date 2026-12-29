@@ -13,6 +13,7 @@ import { fieldOfView, SENSORS } from '../lib/astro';
 import { alertChime, beep, notify, requestAlarmPermissions, speak } from '../lib/alarm';
 import { fmtNum } from '../lib/format';
 import { geoidAt } from '../lib/geoid';
+import { commitShort, versionLabel } from '../lib/version';
 
 const Card = ({ title, children }: { title: string; children: React.ReactNode }) => (
   <section className="space-y-4 rounded-xl border border-border bg-card p-5"><h2 className="font-semibold">{title}</h2>{children}</section>
@@ -126,6 +127,20 @@ export default function SettingsPage() {
           <Range label="Aviso antecipado aviões" value={s.aircraftAlertSeconds} unit="s" min={10} max={300} step={5} onChange={(n) => set({aircraftAlertSeconds:n})} />
           <div className="flex items-center justify-between"><Label htmlFor="voice">Aviso por voz</Label><Switch id="voice" checked={s.voiceAlerts} onCheckedChange={(v) => set({voiceAlerts:v})} /></div>
           <Button variant="outline" onClick={testAlarm}><BellRing className="mr-2 h-4 w-4" />Testar alarme</Button>
+        </Card>
+        <Card title="Sobre">
+          <div className="space-y-1 text-sm">
+            <div className="font-mono">{versionLabel()}</div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              O carimbo diz qual é o build que está a correr. A Netlify dispensa deploys antigos
+              quando entram commits seguidos no mesmo ramo ("Deploy skipped") — se o carimbo for
+              mais velho do que o último commit, o deploy ainda não chegou.
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Commit: <span className="font-mono">{commitShort()}</span> · dados de aviões:
+              flyitalyadsb.com / adsb.lol / adsb.fi (CC BY-SA 4.0)
+            </p>
+          </div>
         </Card>
       </div>
     </div>

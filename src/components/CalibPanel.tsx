@@ -4,6 +4,7 @@ import { Button } from './ui/button';
 import { useApp } from '../context/AppContext';
 import { fieldOfView } from '../lib/astro';
 import { cn } from '../lib/utils';
+import { NEAR_SEP_DEG } from '../lib/aircraft';
 
 import { fmtNum, fmtTime } from '../lib/format';
 import {
@@ -200,7 +201,9 @@ export default function CalibPanel() {
                         key={o.id}
                         size="sm"
                         variant={o.id === 'vi' ? 'default' : 'outline'}
-                        onClick={() => (o.id === 'nao-cruzou' ? setMissFor(e.id) : answer(e, o.id))}
+                        // A "por onde passou" só se pergunta quando a passagem está na banda:
+                        // a 22° do centro (caso real do TAM8149) não há resposta possível.
+                        onClick={() => (o.id === 'nao-cruzou' && e.minSep <= NEAR_SEP_DEG ? setMissFor(e.id) : answer(e, o.id))}
                         className={cn(o.id === 'nao-olhei' && 'text-muted-foreground')}
                       >
                         {o.label}
