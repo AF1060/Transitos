@@ -170,7 +170,10 @@ export default function Aircraft() {
                   <span className="text-xs text-muted-foreground">{o.target} · {fmtTime(o.entry, true)}</span>
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  {fmtNum(o.altM, 0)} m · {o.seen ? 'visto ✓' : 'não visto'} · reg. {new Date(o.observedAt).toLocaleString('pt-PT')}
+                  {fmtNum(o.altM, 0)} m · {o.seen ? 'visto ✓' : 'não visto'}
+                  {o.crossed === 'disco' ? ' · cruzou o disco' : o.crossed === 'lado' ? ' · passou ao lado' : ''}
+                  {o.geom?.sizePct != null ? ` · ${sizeLabel(o.geom.sizePct)}` : ''}
+                  {' · '}reg. {new Date(o.observedAt).toLocaleString('pt-PT')}
                   {o.notes ? ` · ${o.notes}` : ''}
                 </div>
                 <div className="mt-1 flex justify-end">
@@ -307,7 +310,14 @@ function PlaneDetail({ p, onClose }: { p: PlanePrediction | null; onClose: () =>
           </div>
           <div className="flex justify-end">
             <Button size="sm" variant="outline" onClick={() => {
-              setObsPrefill({ icao24: p.plane.icao24, callsign: p.plane.callsign, target, entry: p.entry ?? p.closest, altM: p.plane.altM });
+              setObsPrefill({
+              icao24: p.plane.icao24, callsign: p.plane.callsign, target,
+              entry: p.entry ?? p.closest, altM: p.plane.altM,
+              posTime: p.plane.posTime,
+              minSep: p.minSep, dRight: p.dRight, dUp: p.dUp,
+              radiusDeg: p.radiusDeg, rangeKm: p.rangeKm, sizePct: p.sizePct, wingKnown: p.wingKnown,
+              predicted: p.entry !== null ? 'disco' : 'lado',
+            });
               setObsOpen(true);
             }}>Registar observação</Button>
           </div>
