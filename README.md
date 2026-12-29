@@ -542,6 +542,41 @@ navegador do PC são outros (as observações do telemóvel ficam no telemóvel)
 5. Exportar o CSV das observações e confirmar as **16 colunas** (`cruzou`, `sep_min_deg`, …,
    `previsao_id`).
 
+### 24. Alargamento do `errorModel` (2026-12-29) — decisão "opção A"
+
+**Motivo.** O backtest antigo (n = 2241) dava **84 %** de acertos a 10 s, **81 %** a 60 s e **66 %** a
+120 s: a 120 s a banda prometia mais do que cumpria.
+
+**O que foi medido, com a exportação real da base** (`verify/calibBacktest.ts` sobre
+`…neondb_2026-12-27….json`, n = 816 pares; 260 amostras por horizonte, rumo estável):
+
+| horizonte | antes (60 m · 0,3·v · 3 m/s) | depois (45 m · 0,15·v · 8 m/s) |
+|---|---|---|
+| 10 s | 93 % | 93 % |
+| 30 s | 77 % | 100 % |
+| 60 s | 80 % | 93 % |
+| 90 s | 68 % | **91 %** |
+| 120 s | 53 % | **91 %** |
+| 180 s | 51 % | 69 % |
+
+(`escala p/ 90 %` a 90 s = 0,97 e a 120 s = 0,99: a banda ficou praticamente calibrada onde as
+previsões reais se decidem.)
+
+**Porque não ficou nos valores da proposta.** A opção A apresentada (piso 75 m, k 0,35,
+growth 5 m/s) foi medida primeiro: 82 % a 90 s e 74 % a 120 s, mas **100 % a 10–45 s** — o piso e
+o termo 0,3·v estavam a exagerar onde o erro real mediano é de 70–110 m. Trocou-se piso por
+crescimento: **45 m + 0,15·v + 8 m/s** (manobra 30 m/s). A forma final é a que o próprio dado
+pediu; a direcção (alargar para o horizonte longo) é a que foi aprovada.
+
+**Alarmes.** O `AlarmOverlay` filtrava `entry !== null && confidence !== 'baixa'`. Como
+`entry !== null` **implica** `confidence !== 'baixa'` (sep ≤ r ⇒ sep ≤ r + err), o filtro passou a
+ser só `entry !== null` — comportamento de hoje preservado, e a banda mais larga deixa de poder
+multiplicar alarmes de passagens que vão falhar por 2°. **Não** muda o trânsito nominal.
+
+**Testes**: `verify/timingCheck.ts` — S2 com os novos `errS` (0,33 s reto; 6,93 s manobra+55 s) ·
+S5 com a tabela antes→depois e as constantes · **S6** com a invariante em que os alarmes se
+apoiam (cruzamento ⇒ nunca "baixa"), num avião a 25 km na linha de vista do Sol.
+
 ### Estado da verificação (2026-12-11)
 | Check | Resultado |
 |---|---|

@@ -253,17 +253,48 @@ export function planeOffset(p: Plane, t: number, home: LatLon, target: Target) {
   return { ...skyOffset(body.enu, v), range: len(v), body };
 }
 /**
- * Incerteza da posição projetada (P5, modelo de plane-transit): 60 m de ruído ADS-B
- * + 0,3 m por m/s de velocidade (erro de rumo/velocidade) + growth·(idade + antecedência)
- * em metros — growth 3 m/s em voo reto, 25 m/s em manobra. Convertida para ângulo sobre
- * a distância ao alvo. `errS` = errM / velocidade (piso 10 m/s) — a antiga heurística
- * (1 + 0,03·dt) ignorava idade e manobra: fix de 55 s em manobra dava ±1 s em vez dos ±7 s
- * reais. `dtS` negativo (amostra ligeiramente no passado) é clampado a 0.
+ * Incerteza da posição projetada (P5, modelo de plane-transit).
+ *
+ *   errM = piso + k·v + growth·(idade do fixo + antecedência)
+ *
+ * `errS` = errM / velocidade (piso 10 m/s) — a antiga heurística (1 + 0,03·dt) ignorava idade
+ * e manobra: fix de 55 s em manobra dava ±1 s em vez dos ±7 s reais. `dtS` negativo (amostra
+ * ligeiramente no passado) é clampado a 0.
+ *
+ * **Alargado a 2026-12-29** (decisão do utilizador: "opção A"), com os parâmetros afinados pelo
+ * *backtest* sobre a exportação real da base de dados (n = 816 pares; 260 amostras por horizonte,
+ * rumo estável). Antes: piso 60 m, k = 0,3, growth 3 m/s (reto) / 25 (manobra). Depois: **piso
+ * 45 m, k = 0,15, growth 8 m/s (reto) / 30 (manobra)**. A forma mudou de propósito: o piso e o
+ * termo 0,3·v estavam a **exagerar** a 10–45 s (o erro real mediano ali é de 70–110 m) e o growth
+ * a **subestimar** a 90–180 s. Cobertura da banda, antes → depois:
+ *
+ * | horizonte | antes | depois |
+ * |-----------|-------|--------|
+ * | 10 s      | 93 %  | 93 %   |
+ * | 30 s      | 77 %  | 100 %  |
+ * | 60 s      | 80 %  | 93 %   |
+ * | 90 s      | 68 %  | 91 %   |
+ * | 120 s     | 53 %  | 91 %   |
+ * | 180 s     | 51 %  | 69 %   |
+ *
+ * A 90–120 s a banda ficou praticamente calibrada (`escala p/ 90 %` ≈ 0,97–0,99): é a zona que
+ * decide as previsões reais. A 180 s continua a faltar confiança (o erro real p90 é 4 km, dominado
+ * por manobras que nenhum modelo de rumo constante adivinha).
+ *
+ * O que isto muda e o que **não** muda: muda a `confidence` (a banda é honesta), a janela
+ * `marginEntry` e o filtro `sep > r + err` (entram mais avisos de banda larga). **Não** muda o
+ * trânsito nominal (`entry`/`exit`) nem o raio do disco. Os alarmes passaram a depender só do
+ * `entry` nominal (ver `AlarmOverlay`): assim a banda mais larga informa, mas não multiplica
+ * alarmes de passagens que vão falhar.
  */
+export const ERR_FLOOR_M = 45;             // ruído de base do fixo (posição + instante)
+export const ERR_SPEED_K = 0.15;           // erro de rumo/velocidade, por m/s
+export const ERR_GROWTH_MPS = 8;           // extrapolação em voo recto, m/s
+export const ERR_GROWTH_MANEUVER_MPS = 30; // idem em manobra
 export const errorModel = (dtS: number, v: number, rangeKm: number, ageS = 0, maneuvering = false) => {
-  const growth = maneuvering ? 25 : 3;
+  const growth = maneuvering ? ERR_GROWTH_MANEUVER_MPS : ERR_GROWTH_MPS;
   const dts = Math.max(0, dtS);
-  const errM = 60 + v * 0.3 + growth * Math.max(0, ageS + dts);
+  const errM = ERR_FLOOR_M + v * ERR_SPEED_K + growth * Math.max(0, ageS + dts);
   return { errDeg: (Math.atan2(errM / 1000, Math.max(rangeKm, 0.05)) * 180) / Math.PI, errS: errM / Math.max(v, 10) };
 };
 export function predict(p: Plane, home: LatLon, target: Target, now: number, maxKm = 30, offsetFrac = OFFSET_FRAC, horizonS = 600): PlanePrediction | null {

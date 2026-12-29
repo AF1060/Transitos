@@ -34,7 +34,11 @@ export default function AlarmOverlay() {
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(id); }, []);
   const events = useMemo<AlarmEvent[]>(() => {
     const iss = planned.filter((p) => p.alarmEnabled).map((p) => ({ key: p.id, label: `${p.object} · entrada no disco ${p.target==='Sol'?'solar':'lunar'}`, entry: new Date(p.discEntryTime).getTime(), lead: settings.issAlertMinutes*60_000, detail: `${fmtNum(p.secondsInDisc,2)} s no disco · ${p.title}` }));
-    const air = predictions.filter((p) => p.entry!==null && p.confidence!=='baixa' && isNearDisc(p)).map((p) => ({ key: aircraftAlarmKey(p.plane.icao24, target), label: `${p.plane.callsign} · entrada no disco`, entry: p.entry!, lead: settings.aircraftAlertSeconds*1000, detail: `± ${fmtNum(p.errS,0)} s · ${fmtNum(p.inDiscS,1)} s no disco` }));
+    const air = // Só o cruzamento NOMINAL dá alarme. `entry !== null` já implica `confidence !== 'baixa'`
+    // (sep ≤ r ⇒ sep ≤ r + err), por isso o comportamento de hoje mantém-se — mas a partir de
+    // 2026-12-29 a banda de incerteza é mais larga (`ERR_GROWTH_MPS` 3→8) e, se o alarme
+    // dependesse dela, passariam a tocar avisos para passagens que vão falhar por 2°.
+    predictions.filter((p) => p.entry!==null && isNearDisc(p)).map((p) => ({ key: aircraftAlarmKey(p.plane.icao24, target), label: `${p.plane.callsign} · entrada no disco`, entry: p.entry!, lead: settings.aircraftAlertSeconds*1000, detail: `± ${fmtNum(p.errS,0)} s · ${fmtNum(p.inDiscS,1)} s no disco` }));
     return [...iss,...air].sort((a,b) => a.entry-b.entry);
   }, [planned, predictions, settings.issAlertMinutes, settings.aircraftAlertSeconds, target]);
   useWakeLock(events.some((e) => e.entry-now<20*60_000 && e.entry-now>-10_000));
